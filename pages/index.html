@@ -678,15 +678,11 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 .rc-controls { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-bottom: 12px; }
 .rc-weeks { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin-bottom: 14px; }
 .rc-week-pill { min-width: 34px; padding: 3px 8px; }
-.rc-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
 .rc-card { position: relative; overflow: hidden; background: linear-gradient(160deg, var(--cream) 0%, var(--parchment) 100%); color: var(--ink); border: 3px double var(--brown-mid); border-radius: 3px; padding: 16px 18px 14px; box-shadow: 5px 5px 0 rgba(0,0,0,0.35); }
 .rc-card::before { content: ''; position: absolute; inset: 5px; border: 1px dashed rgba(var(--tint),0.35); pointer-events: none; }
 .rc-kicker { font-family: var(--font-display), serif; font-size: 0.64rem; letter-spacing: 0.22em; text-transform: uppercase; color: var(--brown-light); }
 .rc-headline { font-family: var(--font-display), serif; font-size: 1.45rem; line-height: 1.1; color: var(--brown-dark); margin: 4px 0 2px; padding-right: 74px; }
 .rc-scope { font-family: var(--font-body), serif; font-style: italic; font-size: 0.85rem; color: var(--brown-mid); }
-.rc-stamp { position: absolute; top: 14px; right: 14px; width: 64px; height: 64px; border-radius: 50%; border: 3px solid currentColor; display: flex; flex-direction: column; align-items: center; justify-content: center; transform: rotate(-12deg); font-family: var(--font-display), serif; line-height: 1; opacity: 0.85; }
-.rc-stamp b { font-size: 1.05rem; font-weight: 400; }
-.rc-stamp span { font-size: 0.60rem; letter-spacing: 0.14em; margin-top: 3px; text-transform: uppercase; }
 .rc-rule { display: flex; align-items: center; gap: 8px; margin: 12px 0 8px; font-family: var(--font-display), serif; font-size: 0.62rem; letter-spacing: 0.2em; text-transform: uppercase; color: var(--brown-mid); }
 .rc-rule::before, .rc-rule::after { content: ''; flex: 1; border-top: 2px solid rgba(var(--tint),0.45); }
 .rc-row { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 12px; }
@@ -714,13 +710,19 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 .rc-card > :not(.rc-kicker):not(.rc-stamp) { margin-left: 18px; margin-right: 18px; }
 .rc-kicker { background: var(--ink-bg); color: #f0b93a; padding: 11px 18px; font-size: 0.72rem; letter-spacing: 0.12em; margin-bottom: 12px; }
 .rc-headline { font-size: 1.3rem; text-transform: uppercase; letter-spacing: 0.03em; }
-.rc-stamp { top: 50px; right: 16px; transform: none; opacity: 1; border-width: 2px; }
 .rc-rule { color: var(--brown-light); }
 .rc-rule::before, .rc-rule::after { border-top: 1px solid var(--rule-in); }
 .rc-big { font-family: var(--font-display), serif; font-weight: 400; font-size: 1.9rem; line-height: 1; }
 .rc-mid { font-family: var(--font-display), serif; font-weight: 400; font-size: 1.35rem; line-height: 1.05; }
 .rc-stat-lbl { font-family: var(--font-body), serif; font-weight: 600; font-size: 0.66rem; letter-spacing: 0.08em; margin-bottom: 3px; }
 .rc-bar .t, .rc-bar .fill { background: #f0b93a; }
+.rc-headline { padding-right: 0; }
+.rc-halves { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; margin-top: 12px; }
+.rc-half-head { font-family: var(--font-display), serif; font-size: 0.62rem; letter-spacing: 0.2em; text-transform: uppercase; color: var(--brown-light);
+                border-bottom: 1px solid var(--rule-in); padding-bottom: 5px; margin-bottom: 8px; }
+.rc-half-head span { letter-spacing: 0.06em; }
+.rc-row4 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 22px; }
+@media (max-width: 860px) { .rc-halves { grid-template-columns: 1fr; gap: 14px; } .rc-row4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* Filter pills as programme buttons (also Scout's and Live Matchups'). */
 .ls-mode-pill { background: var(--card); border: 2px solid var(--edge); border-radius: 6px; color: var(--card-text); font-family: var(--font-display), serif;
                 font-size: 0.64rem; letter-spacing: 0.08em; text-transform: uppercase; padding: 6px 12px; }
@@ -983,7 +985,7 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 <script src="/app/guide.js?v=20261125"></script>
 <script src="/app/drafts.js?v=20261201"></script>
 <script src="/app/rostership.js?v=20261125"></script>
-<script src="/app/league-summaries.js?v=20261201"></script>
+<script src="/app/league-summaries.js?v=20261201c"></script>
 <script src="/app/trade-partners.js?v=20261201"></script>
 <script src="/app/scout.js?v=20261123"></script>
 <script src="/app/madden.js?v=20261127"></script>

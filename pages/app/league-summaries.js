@@ -966,8 +966,9 @@ function lsRecapSnapshot() {
     const wk   = store[d.banked] || (store[d.banked] = {});
     const prev = wk[lg.league_id] || {};
     const snap = {
-      clinched: lsClinched(d, lsRegularSeasonWeeks(lg, d, S.leagueDetails[lg.league_id])),
-      hasBye:   bracketByeSlots(d.playoffTeams) > 0,
+      clinched:    lsClinched(d, lsRegularSeasonWeeks(lg, d, S.leagueDetails[lg.league_id])),
+      clinchedBye: lsClinchedBye(d, lsRegularSeasonWeeks(lg, d, S.leagueDetails[lg.league_id])),
+      hasBye:      bracketByeSlots(d.playoffTeams) > 0,
       po:   d.playoffOdds ?? prev.po   ?? null,
       bye:  d.byeOdds     ?? prev.bye  ?? null,
       // ESPN leagues are redraft — no draft-pick stakes in finishing last, so they
@@ -1013,7 +1014,7 @@ function lsRecapSet(key, val) {
 // cumulative: every scored week ≤ `week`; otherwise just `week`.
 function lsRecapTally(leagues, week, cumulative, snaps) {
   const t = { n: 0, w: 0, l: 0, t: 0, apW: 0, apL: 0, apT: 0, marg: [],
-              po: [0, 0], bye: [0, 0], clinched: [0, 0], last: [0, 0] };
+              po: [0, 0], bye: [0, 0], clinched: [0, 0], clinchedBye: null, last: [0, 0] };
   for (const lg of leagues) {
     const weekly = LS.leagueData[lg.league_id]?.weekly || {};
     const games  = cumulative
@@ -1029,6 +1030,8 @@ function lsRecapTally(leagues, week, cumulative, snaps) {
     const s = snaps?.[lg.league_id];
     if (!s) continue;
     t.clinched[1]++; if (s.clinched) t.clinched[0]++;
+    // Snapshots saved before bye clinches were tracked carry no field: null = unknown.
+    if (s.clinchedBye != null) t.clinchedBye = (t.clinchedBye || 0) + (s.clinchedBye ? 1 : 0);
     if (s.po != null)                { t.po[1]++;   if (s.po   > 0.5) t.po[0]++;   }
     if (s.hasBye && s.bye != null)   { t.bye[1]++;  if (s.bye  > 0.3) t.bye[0]++;  }
     if (s.last != null)              { t.last[1]++; if (s.last > 0.3) t.last[0]++; }
@@ -1036,13 +1039,17 @@ function lsRecapTally(leagues, week, cumulative, snaps) {
   return t;
 }
 
-function lsRecapCard(t, { kicker, scope, cumulative, oddsNote }) {
-  if (!t.n) {
+// ONE card: the headline once, the week and the season side by side, then the
+// outlook in a single row underneath. The outlook used to sit in both halves,
+// but it's the same snapshot either way (`snaps[W]`), so it is read off `cum`.
+function lsRecapCard(wk, cum, { W, scope, oddsNote }) {
+  const kicker = `Week ${W} Dispatch · Season Ledger`;
+  if (!cum.n) {
     return `<div class="rc-card">
       <div class="rc-kicker">${kicker}</div>
       <div class="rc-headline">Quiet Out West</div>
       <div class="rc-scope">${scope}</div>
-      <div class="rc-foot">No league in this scope has a scored game ${cumulative ? 'yet' : 'this week'}.</div>
+      <div class="rc-foot">No league in this scope has a scored game yet.</div>
     </div>`;
   }
   const fmt3 = p => p >= 1 ? '1.000' : p.toFixed(3).replace(/^0/, '');
@@ -1051,17 +1058,43 @@ function lsRecapCard(t, { kicker, scope, cumulative, oddsNote }) {
     const n = (w + l + tt) || 1;
     return `<div class="rc-bar"><span class="w" style="width:${w / n * 100}%"></span><span class="t" style="width:${tt / n * 100}%"></span><span class="l" style="width:${l / n * 100}%"></span></div>`;
   };
-  const games  = t.w + t.l + t.t;
-  const pct    = games ? (t.w + t.t / 2) / games : 0;
-  const apN    = t.apW + t.apL + t.apT;
-  const apPct  = apN ? (t.apW + t.apT / 2) / apN : 0;
   const avg    = arr => arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : null;
-  const mAll   = avg(t.marg);
-  const mWin   = avg(t.marg.filter(v => v > 0));
-  const mLoss  = avg(t.marg.filter(v => v < 0));
   const signed = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1);
-  const head   = RC_HEADLINES.find(([min]) => pct >= min)[1];
-  const stampColor = pct >= 0.5 ? 'var(--green-light)' : 'var(--red)';
+  const winPct = t => { const g = t.w + t.l + t.t; return g ? (t.w + t.t / 2) / g : 0; };
+
+  const half = (t, label) => {
+    if (!t.n) return `<div class="rc-half">
+      <div class="rc-half-head">${label}</div>
+      <div class="rc-sub">No league in this scope has a scored game this week.</div>
+    </div>`;
+    const pct   = winPct(t);
+    const apN   = t.apW + t.apL + t.apT;
+    const apPct = apN ? (t.apW + t.apT / 2) / apN : 0;
+    const mAll  = avg(t.marg);
+    const mWin  = avg(t.marg.filter(v => v > 0));
+    const mLoss = avg(t.marg.filter(v => v < 0));
+    return `<div class="rc-half">
+      <div class="rc-half-head">${label} · <span class="${pct >= 0.5 ? 'rc-pos' : 'rc-neg'}">${fmt3(pct)}</span></div>
+      <div class="rc-row">
+        <div>
+          <div class="rc-stat-lbl">Record</div>
+          <div class="rc-big">${rec(t.w, t.l, t.t)}</div>
+          ${bar(t.w, t.l, t.t)}
+        </div>
+        <div>
+          <div class="rc-stat-lbl">All-Play</div>
+          <div class="rc-mid">${rec(t.apW, t.apL, t.apT)}</div>
+          ${bar(t.apW, t.apL, t.apT)}
+          <div class="rc-sub">${fmt3(apPct)}</div>
+        </div>
+        <div>
+          <div class="rc-stat-lbl">Avg Margin</div>
+          <div class="rc-mid ${mAll > 0 ? 'rc-pos' : mAll < 0 ? 'rc-neg' : ''}">${mAll == null ? '—' : signed(mAll)}</div>
+          <div class="rc-sub">${mWin != null ? `W by ${mWin.toFixed(1)}` : ''}${mWin != null && mLoss != null ? ' · ' : ''}${mLoss != null ? `L by ${Math.abs(mLoss).toFixed(1)}` : ''}</div>
+        </div>
+      </div>
+    </div>`;
+  };
 
   const meter = (label, [hit, of], sub, bad) => {
     if (!of) return `<div><div class="rc-stat-lbl">${label}</div><div class="rc-mid">—</div><div class="rc-sub">${sub}</div></div>`;
@@ -1074,42 +1107,28 @@ function lsRecapCard(t, { kicker, scope, cumulative, oddsNote }) {
     </div>`;
   };
 
+  // The headline is the week's story; a week with nothing scored falls back to the season's.
+  const head = RC_HEADLINES.find(([min]) => winPct(wk.n ? wk : cum) >= min)[1];
   return `<div class="rc-card">
-    <div class="rc-stamp" style="color:${stampColor}"><b>${fmt3(pct)}</b><span>Win Pct</span></div>
     <div class="rc-kicker">${kicker}</div>
     <div class="rc-headline">${head}</div>
-    <div class="rc-scope">${scope} — ${t.n} league${t.n === 1 ? '' : 's'}</div>
+    <div class="rc-scope">${scope} — ${cum.n} league${cum.n === 1 ? '' : 's'}</div>
 
-    <div class="rc-rule">${cumulative ? 'Season to Date' : 'The Week'}</div>
-    <div class="rc-row">
-      <div>
-        <div class="rc-stat-lbl">Record</div>
-        <div class="rc-big">${rec(t.w, t.l, t.t)}</div>
-        ${bar(t.w, t.l, t.t)}
-      </div>
-      <div>
-        <div class="rc-stat-lbl">All-Play</div>
-        <div class="rc-mid">${rec(t.apW, t.apL, t.apT)}</div>
-        ${bar(t.apW, t.apL, t.apT)}
-        <div class="rc-sub">${fmt3(apPct)}</div>
-      </div>
-      <div>
-        <div class="rc-stat-lbl">Avg Margin</div>
-        <div class="rc-mid ${mAll > 0 ? 'rc-pos' : mAll < 0 ? 'rc-neg' : ''}">${mAll == null ? '—' : signed(mAll)}</div>
-        <div class="rc-sub">${mWin != null ? `W by ${mWin.toFixed(1)}` : ''}${mWin != null && mLoss != null ? ' · ' : ''}${mLoss != null ? `L by ${Math.abs(mLoss).toFixed(1)}` : ''}</div>
-      </div>
+    <div class="rc-halves">
+      ${half(wk, 'The Week')}
+      ${half(cum, 'Season to Date')}
     </div>
 
     <div class="rc-rule">From Here On Out</div>
     <div class="rc-row4">
-      ${meter('Playoff Odds &gt; 50%', t.po, 'of leagues simulated')}
-      ${meter('Bye Odds &gt; 30%', t.bye, 'of leagues with byes')}
+      ${meter('Playoff Odds &gt; 50%', cum.po, 'of leagues simulated')}
+      ${meter('Bye Odds &gt; 30%', cum.bye, 'of leagues with byes')}
       <div>
-        <div class="rc-stat-lbl">Clinched Playoffs</div>
-        <div class="rc-mid">${t.clinched[1] ? t.clinched[0] : '—'} ${t.clinched[1] ? `<span class="rc-sub">of ${t.clinched[1]}</span>` : ''}</div>
-        <div class="rc-sub">mathematically locked in</div>
+        <div class="rc-stat-lbl">Clinched</div>
+        <div class="rc-mid">${cum.clinched[1] ? cum.clinched[0] : '—'} <span class="rc-sub">playoff spot${cum.clinched[0] === 1 ? '' : 's'}</span></div>
+        <div class="rc-mid">${cum.clinchedBye ?? '—'} <span class="rc-sub">bye${cum.clinchedBye === 1 ? '' : 's'}</span></div>
       </div>
-      ${meter('Last in Max PF &gt; 30%', t.last, 'the rebuilder watch', true)}
+      ${meter('Last in Max PF &gt; 30%', cum.last, 'the rebuilder watch', true)}
     </div>
     ${oddsNote ? `<div class="rc-foot">${oddsNote}</div>` : ''}
   </div>`;
@@ -1157,10 +1176,7 @@ function lsRecapHtml() {
     ${head}
     <div class="rc-controls">${controls}</div>
     <div class="rc-weeks"><span class="ls-mode-label">Week</span>${weeks}</div>
-    <div class="rc-cards">
-      ${lsRecapCard(weekly, { kicker: `Week ${W} Dispatch`, scope, cumulative: false, oddsNote })}
-      ${lsRecapCard(cum,    { kicker: `Season Ledger · Thru Week ${W}`, scope, cumulative: true, oddsNote })}
-    </div>
+    ${lsRecapCard(weekly, cum, { W, scope, oddsNote })}
   </div>`;
 }
 
