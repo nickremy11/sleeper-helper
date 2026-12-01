@@ -206,6 +206,7 @@
       border-radius: 2px; background: transparent; color: var(--brown-mid);
       cursor: pointer; transition: all 0.15s; white-space: nowrap;
     }
+    a.az-switcher-btn { text-decoration: none; display: inline-block; }
     .az-switcher-btn:hover { border-color: var(--gold); color: var(--gold); background: rgba(201,150,42,0.06); }
     .az-switcher-panel {
       position: absolute; right: 0; top: calc(100% + 6px); width: 300px;
@@ -380,6 +381,7 @@
           <input type="checkbox" id="az-ct-check" onchange="azSetContending(this.checked, this)" /> Contending
         </label>
         <button id="az-ranks-btn" class="az-switcher-btn" onclick="openRanksGrid()">▦ View vs Ranks</button>
+        <a id="az-rb-btn" class="az-switcher-btn" target="_blank" rel="noopener" style="display:none;" title="This league's history on The Record Book">📖 Record Book</a>
         <div class="az-switcher-wrap">
           <button class="az-switcher-btn" onclick="toggleSwitcher(event)">⇅ Switch League</button>
           <div id="az-switcher-panel" class="az-switcher-panel" style="display:none;">
@@ -1366,6 +1368,14 @@
         b.href = '/?tab=leagues'; b.textContent = '← League Summaries';
       }
     } catch {}
+    // The Record Book keys a league across seasons: Sleeper by any season's id, ESPN as
+    // espn_{id}, MFL/Yahoo without the season helper puts in their ids.
+    if (lgId) {
+      const rbId = lgId.replace(/^(mfl|yh)_\d{4}_/, '$1_');
+      const rb = document.getElementById('az-rb-btn');
+      rb.href = 'https://recordbook.ffhistorian.com/l/' + encodeURIComponent(rbId);
+      rb.style.display = '';
+    }
     const authP = SharedAuth.init({ onLogin: () => {}, onLogout: () => {} });
     // Opened from the menu, with no league yet: the page becomes the league
     // picker (the same list the Switch League button shows).
