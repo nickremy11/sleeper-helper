@@ -34,7 +34,7 @@ async function renderLeagueSummaries() {
   lsDrawTable();
   // A new week just finished and nothing's cached for it → generate its recap
   // odds now rather than waiting for a button press.
-  if (!LS._autoOdds && !LS.oddsLoading && lsRecapNeedsOdds()) {
+  if (!LS._autoOdds && !LS.oddsLoading && (lsRecapNeedsOdds() || lsPowerMissing())) {
     LS._autoOdds = true;
     LS._oddsUseCache = true;
     lsSimulateAllLeagues();
@@ -294,6 +294,79 @@ function lsApplyOdds(d, res) {
   d.allPlayoffOdds = res.odds;    // {rosterId: frac} — every team, for the Scout tab
   d.allByeOdds     = res.bye;
   d.allLastPfOdds  = res.lastPf;
+  // Playoff Power rides in the same result (and the same cache entry). Re-apply
+  // an existing one even when this result has none: its rank depends on the odds.
+  if (res.power !== undefined) lsApplyPower(d, res.power);
+  else if (d.pp) lsApplyPower(d, d.pp);
+}
+
+// ── Playoff Power ─────────────────────────────────────────────────────────────
+// The League Analyzer's Playoff Power column, for MY team in each league: the
+// same engine call (playoffPowerScores over each roster's optimal lineup for
+// the league's playoff weeks still to come). Computed inside the odds run,
+// which already has the projections, scoring and roster positions.
+
+// analyzer.html's BIG_POOL_LEAGUES, under another name: that one is a top-level
+// const in a page script, so declaring it in a shared file would be a redeclaration.
+const LS_BIG_POOL_LEAGUES = new Set(['1366390746625642496']); // SFB16
+
+// NFL weeks this league's bracket is played in, from this week on. Points-only
+// and big-pool leagues have no bracket to be strong for (the analyzer skips them too).
+function lsPlayoffWeeks(lg, d, detail) {
+  if (POINTS_ONLY_LEAGUES.has(lg.league_id) || LS_BIG_POOL_LEAGUES.has(lg.league_id)) return [];
+  let weeks;
+  if (lg.source === 'espn') {
+    const ss = d?._espn?.settings?.scheduleSettings || {};
+    weeks = playoffWeeksFor({ start: (ss.matchupPeriodCount ?? 14) + 1, playoffTeams: ss.playoffTeamCount ?? d?.playoffTeams,
+      roundType: (ss.playoffMatchupPeriodLength ?? 1) > 1 ? 2 : 0 });
+  } else {
+    weeks = playoffWeeksFor({ start: detail?.settings?.playoff_week_start ?? 15, playoffTeams: d?.playoffTeams,
+      roundType: detail?.settings?.playoff_round_type ?? 0 });
+  }
+  const cur = Number(S.nflState?.week) || 0;
+  return weeks.filter(w => w >= cur);
+}
+
+// → {weeks, scores: {rid: {score, ppw, gap}}}, or null when there's nothing to
+// score (no playoff weeks left, or projections empty — never an FC fallback).
+function lsPlayoffPower(d, weeks, projByWeek, scoring, rosterPositions) {
+  if (!weeks.length) return null;
+  const rows = Object.entries(d.rosterPlayers || {}).map(([rid, pids]) => ({
+    rid: Number(rid),
+    weeks: weeks.map(w => optimalLineupAndSigma(pids, projByWeek[w] || {}, scoring, rosterPositions, S.players)),
+  }));
+  if (!rows.length) return null;
+  const avg = rows.reduce((s, r) => s + r.weeks.reduce((a, w) => a + w.mu, 0), 0) / (rows.length * weeks.length);
+  if (avg < 20) return null;
+  return { weeks, scores: playoffPowerScores(rows) };
+}
+
+// My score, plus a rank among teams still alive (odds ≥ PP_ALIVE_MIN; no odds
+// yet = alive). An eliminated team keeps its score but gets no rank.
+function lsApplyPower(d, power) {
+  d.pp = power || null;
+  d.ppScore = d.ppPpw = d.ppRank = d.ppOf = null;
+  const mine = power?.scores?.[d.myRosterId];
+  if (!mine) return;
+  d.ppScore = mine.score; d.ppPpw = mine.ppw;
+  const odds = d.allPlayoffOdds;
+  const alive = Object.entries(power.scores)
+    .filter(([rid]) => !odds || odds[rid] == null || odds[rid] >= PP_ALIVE_MIN)
+    .sort((a, b) => b[1].score - a[1].score);
+  d.ppOf = alive.length;
+  const i = alive.findIndex(([rid]) => Number(rid) === Number(d.myRosterId));
+  d.ppRank = i >= 0 ? i + 1 : null;
+}
+
+// Leagues with playoff weeks ahead whose Playoff Power hasn't been worked out
+// (an odds cache written before the column existed) — start-up runs the odds
+// for these, reusing the cached odds and computing only the power.
+function lsPowerMissing() {
+  return S.leagues.some(lg => {
+    const d = LS.leagueData[lg.league_id];
+    if (!d || lsIsGuillotine(lg.league_id) || d.pp !== undefined) return false;
+    return lsPlayoffWeeks(lg, d, S.leagueDetails[lg.league_id]).length > 0;
+  });
 }
 
 // Keyed to banked weeks, so a new week of results invalidates it immediately
@@ -372,10 +445,14 @@ async function lsSimulateAllLeagues() {
       const regularSeasonWeeks = lsRegularSeasonWeeks(lg, d, detail);
       const futureWeeks        = [];
       for (let w = (d.banked ?? 0) + 1; w <= regularSeasonWeeks; w++) futureWeeks.push(w);
-      leagueInfos.push({ lg, lgId: lg.league_id, isEspn: lg.source === 'espn', d, detail, regularSeasonWeeks, futureWeeks });
+      const ppWeeks = lsPlayoffWeeks(lg, d, detail);
+      leagueInfos.push({ lg, lgId: lg.league_id, isEspn: lg.source === 'espn', d, detail, regularSeasonWeeks, futureWeeks, ppWeeks });
     }
 
     const allFutureWeeks = [...new Set(leagueInfos.flatMap(li => li.futureWeeks))].sort((a, b) => a - b);
+    // Playoff Power's weeks ride along; a failed fetch for one of those only
+    // costs the power column, never the odds.
+    const ppOnlyWeeks = [...new Set(leagueInfos.flatMap(li => li.ppWeeks))].filter(w => !allFutureWeeks.includes(w));
 
     // Fetch projections for each unique future week (shared across all leagues)
     let projectionsByWeek = {};
@@ -392,18 +469,36 @@ async function lsSimulateAllLeagues() {
       const sampleProj = projResults.find(p => p && Object.keys(p).length > 0);
       if (!sampleProj) throw new Error('No projection data available — try again once the season begins');
     }
+    const ppResults = await Promise.all(ppOnlyWeeks.map(w =>
+      fetch(`/api/sleeper/projections/nfl/regular/${nflSeason}/${w}`).then(r => r.ok ? r.json() : {}).catch(() => ({}))));
+    ppOnlyWeeks.forEach((w, i) => { projectionsByWeek[w] = ppResults[i] || {}; });
 
     // Per league: fetch future matchup schedules and run simulation
-    await Promise.allSettled(leagueInfos.map(async ({ lg, lgId, isEspn, d, detail, regularSeasonWeeks, futureWeeks }) => {
+    await Promise.allSettled(leagueInfos.map(async ({ lg, lgId, isEspn, d, detail, regularSeasonWeeks, futureWeeks, ppWeeks }) => {
+      let power;
       try {
+        const scoringSettings = isEspn
+          ? crParseEspnScoring(d._espn.settings).scoring
+          : (detail.scoring_settings || {});
+        const rosterPositions = isEspn
+          ? espnRosterPositionsFromSlotCounts(d._espn.settings?.rosterSettings?.lineupSlotCounts)
+          : (detail.roster_positions || []);
+
         // Recalculate always re-runs; the cache only saves work within one run
-        // (e.g. the ESPN backfill re-running for just the late leagues).
+        // (e.g. the ESPN backfill re-running for just the late leagues). A
+        // cache entry from before Playoff Power existed gets just the power added.
         const cached = LS._oddsUseCache ? lsReadOddsCache(lg, d, detail) : null;
-        if (cached) { lsApplyOdds(d, cached); return; }
+        if (cached && cached.power !== undefined) { lsApplyOdds(d, cached); return; }
+        power = lsPlayoffPower(d, ppWeeks, projectionsByWeek, scoringSettings, rosterPositions);
+        if (cached) {
+          lsApplyOdds(d, { ...cached, power });
+          try { localStorage.setItem(lsOddsCacheKey(lg, d, detail), JSON.stringify({ ...cached, power })); } catch (_) {}
+          return;
+        }
 
         if (futureWeeks.length === 0) {
           // Season is over — standings are final
-          lsApplyOdds(d, lsFinalStandings(d));
+          lsApplyOdds(d, { ...lsFinalStandings(d), power });
           return;
         }
 
@@ -425,13 +520,6 @@ async function lsSimulateAllLeagues() {
           matchupsByWeek = {};
           futureWeeks.forEach((w, i) => { matchupsByWeek[w] = matchupResults[i] || []; });
         }
-
-        const scoringSettings = isEspn
-          ? crParseEspnScoring(d._espn.settings).scoring
-          : (detail.scoring_settings || {});
-        const rosterPositions = isEspn
-          ? espnRosterPositionsFromSlotCounts(d._espn.settings?.rosterSettings?.lineupSlotCounts)
-          : (detail.roster_positions || []);
 
         // Build teams list using roster standings already stored from lsLoadData
         const teams = Object.entries(d.rosterStats).map(([ridStr, stats]) => ({
@@ -470,7 +558,7 @@ async function lsSimulateAllLeagues() {
           playoffTeams: d.playoffTeams, numTeams: d.numTeams, teams: teams.length,
         });
 
-        const res = runSimulation(teams, matchupsByWeek, muMap, sigmaMap, futureWeeks, d.playoffTeams, { median: d.median });
+        const res = { ...runSimulation(teams, matchupsByWeek, muMap, sigmaMap, futureWeeks, d.playoffTeams, { median: d.median }), power };
         lsApplyOdds(d, res);
         delete d.playoffOddsError;
 
@@ -479,6 +567,7 @@ async function lsSimulateAllLeagues() {
         } catch (_) {}
       } catch (e) {
         d.playoffOddsError = e.message;
+        if (power !== undefined) lsApplyPower(d, power);   // the odds failed; the power is still good
         console.error(`[playoff odds] ${lgId}:`, e);
       }
     }));
@@ -805,6 +894,8 @@ const LS_SORT_KEYS = {
   allplay:   r => r.apWins != null && (r.apWins + r.apLosses) ? r.apWins / (r.apWins + r.apLosses) : null,
   // No odds yet → below every league that has them, in standing order
   chances:   r => r.playoffOdds != null ? r.playoffOdds : (r.hasData ? -1 - r.standing / 1000 : null),
+  // Teams out of the hunt (no rank) sit below every live one, by score
+  power:     r => r.ppScore != null ? r.ppScore - (r.ppRank ? 0 : 1000) : null,
 };
 
 function lsSortRows(rows) {
@@ -1115,6 +1206,11 @@ function lsDrawTable() {
       playoffOdds:     d?.playoffOdds,
       byeOdds:         d?.byeOdds,
       playoffOddsError: d?.playoffOddsError,
+      ppScore:    d?.ppScore ?? null,
+      ppPpw:      d?.ppPpw ?? null,
+      ppRank:     d?.ppRank ?? null,
+      ppOf:       d?.ppOf ?? null,
+      ppWeeks:    d?.pp?.weeks || [],
       clinchedPo:  d ? lsClinched(d, lsRegularSeasonWeeks(lg, d, S.leagueDetails[lg.league_id])) : false,
       clinchedBye: d ? lsClinchedBye(d, lsRegularSeasonWeeks(lg, d, S.leagueDetails[lg.league_id])) : false,
     };
@@ -1144,6 +1240,7 @@ function lsDrawTable() {
     { key: 'record',    lbl: 'Record'         },
     { key: 'allplay',   lbl: 'All-Play'       },
     { key: 'chances',   lbl: 'Playoff Chances'},
+    { key: 'power',     lbl: 'Playoff Power'  },
   ];
 
   const thead = `<thead><tr><th class="ls-ct-th" title="Contending this season? Saved to your profile, read by Root For Me, the Scoreboard and Scout">Contending</th>${cols.map(c =>
@@ -1200,12 +1297,28 @@ function lsDrawTable() {
       chancesCell = `<td><span class="${cls}">${label}</span></td>`;
     }
 
+    // Playoff Power cell — the analyzer's column, my team only
+    let powerCell;
+    if (row.ppScore == null) {
+      powerCell = `<td><span style="color:var(--brown-light);">—</span></td>`;
+    } else {
+      const wks  = row.ppWeeks;
+      const span = wks.length > 1 ? `wks ${wks[0]}–${wks[wks.length - 1]}` : `wk ${wks[0]}`;
+      const tip  = `${row.ppPpw.toFixed(1)} projected pts/wk · ${span}. 100 = the league's strongest projected playoff roster`;
+      if (row.ppRank) {
+        const hue = Math.round(row.ppScore * 1.2);
+        powerCell = `<td title="${esc(tip)}"><span class="ls-odds-pct" style="color:hsl(${hue},70%,38%)">${row.ppScore}</span><span class="ls-bye-pct">#${row.ppRank} of ${row.ppOf} alive</span></td>`;
+      } else {
+        powerCell = `<td title="${esc(tip + ' · out of the hunt')}" style="opacity:0.55;">${row.ppScore}<span class="ls-bye-pct">out</span></td>`;
+      }
+    }
+
     // Contending checkbox: one league's pref, saved to the account (or this
     // browser signed out) and shared with Root For Me / the profile.
     const ctCell = `<td class="ls-ct-td"><input type="checkbox" class="ls-ct-check"${row.prefContender ? ' checked' : ''}
       aria-label="Contending in ${esc(row.name)}" title="${row.role ? (row.prefContender ? 'Contending' : 'Not contending') : 'Not set yet'}"
       onchange="lsSetContending(${jsArg(row.lgId)}, this.checked, this)" /></td>`;
-    return `<tr${row.prefContender ? ' class="ls-contender"' : ''}>${ctCell}${nameCell}${standingCell}${recordCell}${apCell}${chancesCell}</tr>`;
+    return `<tr${row.prefContender ? ' class="ls-contender"' : ''}>${ctCell}${nameCell}${standingCell}${recordCell}${apCell}${chancesCell}${powerCell}</tr>`;
   }).join('')}</tbody>`;
 
   const filterBtns = `
