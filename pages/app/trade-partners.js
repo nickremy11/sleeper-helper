@@ -72,7 +72,7 @@ async function doTradePartners() {
   r.innerHTML = loading('Looking up users…');
   try {
     const nflState = await getNflState();
-    const season = nflState.league_create_season || nflState.season;
+    const season = sleeperSeason(nflState);
     const [usr1, usr2] = await Promise.all([api('/user/' + u1), api('/user/' + u2)]);
     if (!usr1?.user_id) throw new Error('User "' + u1 + '" not found');
     if (!usr2?.user_id) throw new Error('User "' + typed + '" not found');

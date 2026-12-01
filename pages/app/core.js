@@ -217,6 +217,14 @@ async function getNflState() {
   S.nflState = await api('/state/nfl');
   return S.nflState;
 }
+// The season the user's leagues live in. Sleeper moves league_create_season to
+// next year mid-season (it was 2027 on 2026-12-01, during week 13), so it is only
+// the answer in the offseason; while games are being played it's `season`.
+function sleeperSeason(st) {
+  st = st || S.nflState || {};
+  const live = st.season_type === 'regular' || st.season_type === 'post';
+  return String((live ? st.season : st.league_create_season) || st.season || new Date().getFullYear());
+}
 function saveToken() {
   const t = document.getElementById('token-input').value.trim();
   if (!t) return;
@@ -273,7 +281,7 @@ async function loadUser() {
     const [nflState, user] = await Promise.all([ getNflState(), api('/user/' + u) ]);
     if (!user?.user_id) throw new Error('user not found');
     S.userId = user.user_id;
-    const season = nflState.league_create_season || nflState.season || new Date().getFullYear().toString();
+    const season = sleeperSeason(nflState);
     S.leagues = await api('/user/' + S.userId + '/leagues/nfl/' + season) || [];
     Promise.all(S.leagues.map(lg =>
       api('/league/' + lg.league_id).then(d => { S.leagueDetails[lg.league_id] = d; }).catch(() => {})

@@ -3083,7 +3083,7 @@ async function luEnsureLineupData(force = false) {
   // Week projections for the optimizer (pid → stats); league scoring applied per-team.
   LU.proj = {};
   try {
-    const season = nflState.league_create_season || nflState.season;
+    const season = sleeperSeason(nflState);
     const pr = await api('/projections/nfl/regular/' + season + '/' + w);
     if (pr && typeof pr === 'object') LU.proj = pr;
   } catch(_) {}

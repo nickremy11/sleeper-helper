@@ -226,7 +226,7 @@ async function loadDraftLeagueAdp(leagueId) {
   if (!leagueId) { applyLeagueAdp(); return; }
   try {
     const lg = S.leagueDetails[leagueId] || await api('/league/' + leagueId);
-    const season = S.nflState?.league_create_season || S.nflState?.season || new Date().getFullYear().toString();
+    const season = sleeperSeason(S.nflState);
     const suffix = sleeperAdpSuffix(lg.settings, lg.scoring_settings, lg.roster_positions);
     const key  = 'adp_' + suffix;
     const proj = await api('/projections/nfl/regular/' + season);
@@ -448,7 +448,7 @@ async function populateDraftSelector() {
   try {
     // Pull all of the user's drafts for the season in one call — independent of
     // S.leagueDetails (which loads asynchronously after the leagues list).
-    const season = S.nflState?.league_create_season || S.nflState?.season || new Date().getFullYear().toString();
+    const season = sleeperSeason(S.nflState);
     const userDrafts = await api('/user/' + S.userId + '/drafts/nfl/' + season).catch(() => []) || [];
     const byId = new Map();
     for (const d of userDrafts) if (d?.draft_id) byId.set(String(d.draft_id), d);
@@ -731,7 +731,7 @@ async function selectDraft(draftId) {
     loadDraftLeagueAdp(T.draft?.league_id);
     // Same trigger point: also pull the logged-in user's own saved projections
     // for the list view's "My Proj" column, if any exist for this season.
-    const projSeason = T.draft?.season || S.nflState?.league_create_season || S.nflState?.season || new Date().getFullYear().toString();
+    const projSeason = T.draft?.season || sleeperSeason(S.nflState);
     T.myProjSeason = projSeason;
     T.myProjPreset = '';
     loadMyProjections(projSeason);
@@ -789,7 +789,7 @@ async function selectEspnDraft(espnId) {
     T.espnAdp = null;
     applyLeagueAdp();
     loadEspnAdp(espnId);
-    const projSeason = S.nflState?.league_create_season || S.nflState?.season || new Date().getFullYear().toString();
+    const projSeason = sleeperSeason(S.nflState);
     T.myProjSeason = projSeason;
     T.myProjPreset = '';
     loadMyProjections(projSeason);

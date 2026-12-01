@@ -2025,7 +2025,7 @@
         fetch(`${API}/sleeper/user/${encodeURIComponent(username)}`).then(r => r.ok ? r.json() : null),
       ]);
       if (!sleeperUser?.user_id) { A._sleeperFetchState = 'error'; return; }
-      const season = nflState?.league_create_season || nflState?.season || String(new Date().getFullYear());
+      const season = (['regular','post'].includes(nflState?.season_type) ? nflState.season : nflState?.league_create_season) || nflState?.season || String(new Date().getFullYear());
       const leagues = await fetch(`${API}/sleeper/user/${sleeperUser.user_id}/leagues/nfl/${season}`)
         .then(r => r.ok ? r.json() : []);
       A.sleeperLeagues = (leagues || []).map(lg => ({ id: lg.league_id, name: lg.name || lg.league_id }));
