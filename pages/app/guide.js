@@ -124,7 +124,7 @@ function renderGuide() {
       <dl>
         <dt>${tagEspn}</dt>
         <dd>Works with your ESPN leagues as well as Sleeper. Untagged tools are Sleeper only.</dd>
-        <dt>${tagWrite}</dt>
+        <dt>${tagWrite('Sets lineups')} ${tagWrite('Sends trades')}</dt>
         <dd>Writes back to Sleeper. Everything else only ever reads. ESPN leagues are always read-only — you'll still set those lineups in ESPN.</dd>
       </dl>
       <div class="gd-legend-foot">Prefer a darker page? The ☾ Dark button in the menu switches themes on every page. Browsing works without an account. Signing in is what saves your settings and lets you <a href="/espn-setup">connect ESPN leagues</a>.</div>

@@ -37,6 +37,10 @@ const SH_NAV = [
     { label: 'Monday Night Miracle', href: '/miracle' },
     { label: 'My Ranks',    href: 'https://myranks.ffhistorian.com' },
   ] },
+  { id: 'question', label: 'Have a question?', items: [
+    { label: 'Join the Discord', href: 'https://discord.gg/wBwq2Rbs48', newTab: true },
+    { label: 'Help & Feedback',  href: 'https://ffhistorian.com/help/', newTab: true },
+  ] },
 ];
 
 // The one place the app's tab → nav-group mapping comes from (core.js reads it).
