@@ -150,6 +150,19 @@ document.addEventListener('keydown', e => {
   open.querySelector('.tab-group-btn')?.focus();
 });
 
+// The community Discord, linked from every page's footer. A page with a
+// <footer> gets the link appended; one without gets a small footer of its own.
+const SH_DISCORD_URL = 'https://discord.gg/wBwq2Rbs48';
+function shFooterDiscord() {
+  if (document.querySelector('a.sh-discord')) return;
+  const link = `<a class="sh-discord" href="${SH_DISCORD_URL}" target="_blank" rel="noopener">Join the Discord</a>`;
+  const foot = document.querySelector('footer');
+  if (foot) { foot.insertAdjacentHTML('beforeend', ` &nbsp;·&nbsp; ${link}`); return; }
+  document.body.insertAdjacentHTML('beforeend', `<footer class="sh-footer" style="padding:24px 16px 32px;"><a href="https://ffhistorian.com">ffhistorian.com</a> &nbsp;·&nbsp; ${link}</footer>`);
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', shFooterDiscord);
+else shFooterDiscord();
+
 // Standalone pages: render as soon as the DOM is there. index.html renders it
 // itself from sw(), so it can mark the active tab.
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { if (!shNavInApp()) shNavRender(null); });
