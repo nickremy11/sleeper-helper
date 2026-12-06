@@ -35,9 +35,9 @@ function wvSavePrefs() {
 const WV_HINT = {
   'dynasty:fc':       'Dynasty leagues · free agents with FC value ≥ 100 (TE ×2)',
   'dynasty:trending': 'Dynasty leagues · Sleeper’s most-added players',
-  'dynasty:ranks':    'Your ranking list against your dynasty leagues · as a grid over one league, or the top ranked players still available',
+  'dynasty:ranks':    'Your ranking list (My Ranks, a CSV or this week’s sheet) against your dynasty leagues · as a grid over one league, or the top ranked players still available',
   'redraft:trending': 'Redraft leagues · Sleeper’s most-added players · guillotine leagues excluded',
-  'redraft:ranks':    'Your ranking list against your redraft leagues · as a grid over one league, or the top ranked players still available · guillotine leagues excluded',
+  'redraft:ranks':    'Your ranking list (My Ranks, a CSV or this week’s sheet) against your redraft leagues · as a grid over one league, or the top ranked players still available · guillotine leagues excluded',
 };
 
 function renderWaivers() {
@@ -249,7 +249,8 @@ function wvExpandRow(row, colSpan) {
 }
 
 // ── vs Rankings: where the list comes from ───────────────────────────────────
-// A CSV upload or one of your My Ranks sets — both become the same flat
+// A CSV upload, one of your My Ranks sets, or this week's ranking sheet (the
+// one the Lineups tab uses, LU.ranks) — all become the same flat
 // [{name, pos, rank, posRank, tier, team, pid}] list the grid lays out.
 
 function wvRankSourceHtml() {
@@ -259,7 +260,11 @@ function wvRankSourceHtml() {
     ? `<span class="setup-status ok" style="margin:0;">${R.rows.length} players · ${esc(R.label || '')}${R.unmatched ? ` · ${R.unmatched} unmatched` : ''}</span>`
     : '';
   let pick;
-  if (R.src === 'csv') {
+  if (R.src === 'weekly') {
+    const has = luHaveRankings() && LU.ranks.week === LU.week;
+    pick = `<button class="ghost-btn" style="font-size:0.64rem;" onclick="openRankingsUpload()">⬆ ${has ? 'Replace' : 'Upload'} Week ${LU.week} rankings</button>
+      <span style="font-family:var(--font-body),serif;font-size:0.78rem;font-style:italic;color:var(--brown-light);display:block;margin-top:4px;">The same weekly sheet the Lineups tab and its ranks grid use — upload it here or there. Columns are the sheet's positional lists; the list layout's Rank is its FLEX rank.</span>`;
+  } else if (R.src === 'csv') {
     pick = `<input type="file" id="wv-file" accept=".csv,.txt" class="wv-file-input" onchange="wvUploadRankings(this)" />
       ${R.csvError ? `<span style="color:var(--c-red);font-size:0.85rem;">${esc(R.csvError)}</span>` : ''}
       <span style="font-family:var(--font-body),serif;font-size:0.78rem;font-style:italic;color:var(--brown-light);display:block;margin-top:4px;">${R.rows.length && R.label && R.cols ? esc(R.cols) : rankSheetHelpHtml(['pos', 'team', 'tier', 'posRank', 'ppg', 'bye'])}</span>`;
@@ -278,7 +283,7 @@ function wvRankSourceHtml() {
       </select>${R.loading ? ' <span style="font-style:italic;color:var(--brown-light);font-size:0.85rem;">loading…</span>' : ''}`;
   }
   return `<div class="wv-upload-row">
-      <span class="filter-lbl-rs">Rankings</span>${pill('myranks', 'My Ranks')}${pill('csv', 'CSV')}
+      <span class="filter-lbl-rs">Rankings</span>${pill('myranks', 'My Ranks')}${pill('weekly', 'Weekly sheet')}${pill('csv', 'CSV (ROS)')}
       <span style="width:6px;"></span>${pick} ${status}
     </div>`;
 }
@@ -300,6 +305,7 @@ function wvSetRankSrc(src) {
 // Loads the set list (once), then the remembered set for this mode if any.
 async function wvEnsureRankSource() {
   const R = wvRanks();
+  if (R.src === 'weekly') return wvLoadWeekly();
   if (R.src !== 'myranks' || !S.auth) return;
   if (!WV.mrSources && !WV.mrLoading) {
     WV.mrLoading = true;
@@ -337,6 +343,53 @@ async function wvPickMyRanks(id) {
   }
   R.loading = false;
   if (S.tab === 'waivers' && WV.mode === mode) { wvRedrawSource(); wvRedrawBody(); }
+}
+
+// ── The weekly sheet as a source ─────────────────────────────────────────────
+// LU.ranks is keyed to a week. Waivers looks at the week about to be played —
+// the same answer the Lineups tab uses (luWeekFor) — so a sheet uploaded on
+// either tab shows on both. LU.week is only set here when the Lineups data
+// hasn't loaded; once it has, its week (manual override included) wins.
+async function wvLoadWeekly() {
+  const st = await getNflState();
+  if (!LU._cache) LU.week = luWeekFor(st) || 1;
+  if (!LU.ranks || LU.ranks.week !== LU.week) luLoadRankings(LU.week);
+  wvWeeklyRows();
+  if (S.tab === 'waivers') { wvRedrawSource(); wvRedrawBody(); }
+}
+
+// Positional blocks only (each in the sheet's own order), so nobody appears
+// twice; the FLEX rank rides along as `rank` for the Top available list.
+const WV_WEEKLY_BLOCKS = ['QB', 'RB', 'WR', 'TE', 'DEF', 'K'];
+function wvWeeklyRows() {
+  const have = luHaveRankings() && LU.ranks.week === LU.week;
+  const rows = [];
+  let unmatched = 0;
+  if (have) for (const b of WV_WEEKLY_BLOCKS) for (const r of (LU.ranks.cols?.[b] || [])) {
+    if (!r.pid) unmatched++;
+    const e = r.pid ? LU.ranks.byPid[r.pid] : null;
+    rows.push({ name: r.name, pos: b, rank: e?.flexRank ?? null, posRank: r.rank,
+                tier: r.tier ?? null, team: r.team || '', opp: r.opp || '', pid: r.pid ? String(r.pid) : null, ppg: null, bye: '' });
+  }
+  for (const R of Object.values(WV.ranks)) {
+    if (R.src !== 'weekly') continue;
+    Object.assign(R, { rows, unmatched, label: have ? `Week ${LU.week} · ${LU.ranks.srcName || 'sheet'}` : null });
+  }
+}
+
+// Called after the sheet is uploaded or cleared (luRefreshRanksViews).
+function wvWeeklyChanged() {
+  wvWeeklyRows();
+  wvRedrawSource();
+  wvRedrawBody();
+}
+
+function wvEmptyRanksHtml() {
+  const src = wvRanks().src;
+  const msg = src === 'csv' ? 'Upload a rankings CSV above'
+    : src === 'weekly' ? `No ranking sheet for Week ${LU.week} yet — upload this week’s sheet above`
+    : 'Pick one of your My Ranks sets above';
+  return `<div class="empty-state"><p>${msg}</p></div>`;
 }
 
 // Leagues this tab scans. Guillotine leagues are Sleeper type 3, which
@@ -527,7 +580,7 @@ function wvRanksHtml() {
 
 function wvRankListHtml() {
   const ranks = wvRanks().rows;
-  if (!ranks.length) return `<div class="empty-state"><p>${wvRanks().src === 'csv' ? 'Upload a rankings CSV above' : 'Pick one of your My Ranks sets above'}</p></div>`;
+  if (!ranks.length) return wvEmptyRanksHtml();
   const leagues = wvLeagues().filter(lg => WV.rosteredByLeague[lg.league_id] !== undefined);
   if (!leagues.length) return `<div class="empty-state"><p>No ${WV.mode} leagues loaded — every one was skipped or failed to load</p></div>`;
 
@@ -578,7 +631,7 @@ function wvRankListHtml() {
   if (!rows.length) return controls + note;
 
   const cols = [
-    { key: 'rank', label: 'Rank' },
+    { key: 'rank', label: wvRanks().src === 'weekly' ? 'FLEX Rk' : 'Rank', ...(wvRanks().src === 'weekly' ? { title: 'The weekly sheet’s FLEX rank — QB, K and D/ST have none, so filter by position for those' } : {}) },
     { key: 'name', label: 'Player' },
     { key: 'pos', label: 'Pos' },
     { key: 'posRank', label: 'Pos Rk' },
@@ -673,7 +726,7 @@ function wvToggleFaOnly() {
 
 function wvGridHtml() {
   const ranks = wvRanks().rows;
-  if (!ranks.length) return `<div class="empty-state"><p>${wvRanks().src === 'csv' ? 'Upload a rankings CSV above' : 'Pick one of your My Ranks sets above'}</p></div>`;
+  if (!ranks.length) return wvEmptyRanksHtml();
 
   const leagues = wvLeagues().filter(lg => WV.rosteredByLeague[lg.league_id] !== undefined);
   if (!leagues.length) return `<div class="empty-state"><p>No ${WV.mode} leagues loaded — every one was skipped or failed to load</p></div>`;
@@ -761,7 +814,7 @@ function wvGridHtml() {
       const lp    = r.pid ? ppg(String(r.pid)) : null;
       const right = scoring || r.ppg == null ? esc(r.team || '') : r.ppg.toFixed(1);
       const gp    = lp != null ? playerSeasonGp(String(r.pid)) : 0;
-      const tip = [r.team, r.bye ? 'bye ' + r.bye : '', r.tier ? 'tier ' + r.tier : '',
+      const tip = [r.team, r.opp ? 'opp ' + r.opp : '', r.bye ? 'bye ' + r.bye : '', r.tier ? 'tier ' + r.tier : '',
                    lp != null ? `${lp.toFixed(1)} PPG in this league over ${gp} game${gp === 1 ? '' : 's'}` : '',
                    scoring && r.ppg != null ? `sheet PPG ${r.ppg.toFixed(1)}` : '',
                    st === 'unk' ? 'no Sleeper match' : ''].filter(Boolean).join(' · ');

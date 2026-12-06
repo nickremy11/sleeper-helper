@@ -2750,6 +2750,7 @@ function clearRankings() {
 function luRefreshRanksViews() {
   if (S.tab === 'ranksgrid') rgDraw();
   else if (S.tab === 'lineups') luRenderLineupCards();
+  else if (S.tab === 'waivers' && typeof wvWeeklyChanged === 'function') wvWeeklyChanged();
 }
 
 // ── ESPN lineups (read-only) ─────────────────────────────────────────────────
