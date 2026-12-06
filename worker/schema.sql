@@ -168,6 +168,20 @@ CREATE TABLE IF NOT EXISTS user_rankings_meta (
   updated_at INTEGER NOT NULL
 );
 
+-- A My Ranks board's value settings: dynasty/redraft (which auto-value curve,
+-- rankValue() in shared-core.js), custom values per tier and per player
+-- (JSON {tier: value} / {player_name: value}). set_id 0 = the owner's main
+-- board, else a named_ranking_sets id. No row = dynasty, all auto.
+CREATE TABLE IF NOT EXISTS ranking_values (
+  owner_user_id TEXT    NOT NULL,
+  set_id        INTEGER NOT NULL DEFAULT 0,
+  format        TEXT    NOT NULL DEFAULT 'dynasty',   -- dynasty | redraft
+  tier_values   TEXT    NOT NULL DEFAULT '{}',
+  player_values TEXT    NOT NULL DEFAULT '{}',
+  updated_at    INTEGER NOT NULL,
+  PRIMARY KEY (owner_user_id, set_id)
+);
+
 -- ── ESPN Settings ─────────────────────────────────────────────────────────────
 
 CREATE TABLE IF NOT EXISTS espn_settings (

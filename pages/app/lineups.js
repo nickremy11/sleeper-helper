@@ -874,13 +874,47 @@ function luParseRanksList(text) {
   return matched ? { cols: {}, byPid, matched, total, unmatched } : null;
 }
 
-// Pick a parser from the content: a ranking sheet announces itself with block
-// headers ("QB Rank"), anything else is treated as the flat line list.
+// Any other ranking CSV — one list, columns in any order (shared rankSheetParse:
+// Player + Rank or Tier required; Position / Team / Tier / Pos rank / Opp
+// optional). It's re-cut into the same blocks the wide sheet produces: each
+// position's own list (the sheet's Pos rank when it has one, else the overall
+// order within that position) plus a FLEX list of the RB/WR/TE in overall
+// order. A missing position is taken from Sleeper.
+function luParseRanksFlat(text) {
+  const sheet = rankSheetParse(text);
+  const byPos = {}, flex = [];
+  for (const r of [...sheet.rows].sort((a, b) => a.rank - b.rank || a.line - b.line)) {
+    const pid = (r.id && S.players[r.id] ? r.id : null) || luMatchRankRow(r.name, r.team);
+    const pos = luNormPos(r.pos) || (pid ? luNormPos(S.players[pid]?.position) : null);
+    const base = { name: r.name, team: r.team, opp: r.opp, tier: r.tier, total: r.proj, matchup: null };
+    if (pos && LU_RANK_BLOCKS[pos] && !LU_FLEX_BLOCKS.has(pos)) {
+      const list = byPos[pos] || (byPos[pos] = []);
+      list.push({ ...base, pos, rank: r.posRank ?? list.length + 1 });
+    }
+    if (!pos || ['RB', 'WR', 'TE'].includes(pos)) flex.push({ ...base, pos: pos || '', rank: flex.length + 1 });
+  }
+  const blocks = { ...byPos };
+  if (flex.length) blocks.FLEX = flex;
+  const out = luBuildRanks(blocks);
+  if (out) out.note = rankSheetSummary(sheet);
+  return out;
+}
+
+// Pick a parser from the content: the wide sheet announces itself with block
+// headers ("QB Rank"); a CSV with a Player column is one flat list; anything
+// else is the plain paste-a-list format. Throws the flat reader's message
+// (which says what columns it needs) when a CSV is missing one.
 function luParseRanks(text) {
   const head = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/)[0] || '';
   if (/(^|,)\s*"?(QB|RB|WR|TE|FLEX|DEF|K)\s+(Rank|Player)"?\s*(,|$)/i.test(head)) {
     const parsed = luParseRanksCsv(text);
     if (parsed) return parsed;
+  }
+  try { return luParseRanksFlat(text); }
+  catch (e) {
+    // No header at all → the plain list ("Josh Allen, BUF" lines). A header that
+    // was found but lacks a rank column is a real error worth showing.
+    if (!/player-name column/.test(e.message)) throw e;
   }
   return luParseRanksList(text);
 }
@@ -2492,7 +2526,8 @@ function openRankingsUpload() {
     <div class="lu-modal">
       <div class="lu-modal-title">Upload Weekly Rankings — Week ${LU.week}</div>
       <div style="font-size:0.78rem;color:var(--parchment);margin-bottom:12px;line-height:1.5;">
-        Pick a ranking-sheet CSV — the wide kind with side-by-side QB / RB / WR / TE / DEF / FLEX / K blocks — or paste a plain list, one player per line, best first. Names are matched to your league players and the team column breaks ties.
+        Pick a ranking-sheet CSV — the wide kind with side-by-side QB / RB / WR / TE / DEF / FLEX / K blocks, or any single list — or paste a plain list, one player per line, best first. Names are matched to your league players and the team column breaks ties.
+        <div style="margin-top:6px;font-size:0.72rem;">Single list: ${rankSheetHelpHtml(['pos', 'team', 'posRank', 'tier', 'opp', 'proj'])} A missing position comes from Sleeper; the overall order becomes the FLEX ranks.</div>
       </div>
       <input type="file" id="lu-rk-file" accept=".csv,.txt" class="lu-modal-file" style="margin-bottom:12px;" onchange="luRankFilePicked(this)" />
       <div class="lu-modal-box">
@@ -2535,7 +2570,9 @@ function saveRankingsUpload(srcName) {
   const ta = document.getElementById('lu-rk-text');
   const st = document.getElementById('lu-rk-status');
   if (!ta) return;
-  const parsed = luParseRanks(ta.value);
+  let parsed;
+  try { parsed = luParseRanks(ta.value); }
+  catch (e) { if (st) { st.style.color = 'var(--c-red)'; st.textContent = e.message; } return; }
   if (!parsed) {
     if (st) { st.style.color = 'var(--c-red)'; st.textContent = 'Nothing matched — check that this is a ranking sheet or a plain list of player names.'; }
     return;
@@ -2691,6 +2728,7 @@ function luCommitRanks(parsed, srcName) {
       <div class="lu-modal-title">Rankings loaded — Week ${LU.week}</div>
       <div style="font-size:0.8rem;color:var(--c-green);margin-bottom:6px;">✓ matched ${parsed.matched} of ${parsed.total} rows</div>
       ${blocks ? `<div style="font-size:0.7rem;color:var(--brown-light);margin-bottom:10px;">${esc(blocks)}</div>` : ''}
+      ${parsed.note ? `<div style="font-size:0.66rem;color:var(--brown-light);margin-bottom:10px;">Columns read: ${esc(parsed.note)}</div>` : ''}
       ${miss.length ? `<div style="font-size:0.7rem;color:var(--c-amber);margin-bottom:6px;">${miss.length} unmatched — these are ignored:</div>
         <div style="font-size:0.7rem;color:var(--brown-light);font-family:monospace;max-height:150px;overflow:auto;background:var(--page);border:1px solid var(--rule-in);padding:8px;border-radius:6px;">${miss.map(esc).join('<br>')}</div>` : ''}
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">

@@ -382,7 +382,7 @@ function renderDraftTracker() {
 
     <div class="setup-card" style="margin-bottom:20px;">
       <div style="margin-bottom:14px;">
-        <label class="setup-label-rye">Rankings CSV <span class="setup-label-sub">— needs a name column plus a rank and/or tier column; position, team, sleeper_id, adp, target are optional. Columns can be in any order and headers don't need to match exactly.</span></label>
+        <label class="setup-label-rye">Rankings CSV <span class="setup-label-sub">— ${rankSheetHelpHtml(['pos', 'team', 'tier', 'adp', 'id', 'target'])}</span></label>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <input type="file" id="csv-file" accept=".csv" style="color:var(--cream);font-family:var(--font-body),serif;font-size:0.9rem;flex:1;" onchange="loadCSV(event)" />
           <button class="setup-btn" onclick="loadSleeperADP()">Use Sleeper ADP</button>
@@ -550,75 +550,6 @@ async function loadSleeperADP() {
   } catch(e) { st.textContent = 'Error: ' + e.message; st.className = 'setup-status err'; }
 }
 
-// Damerau-Levenshtein edit distance (adjacent transposition counts as a single
-// edit, like plain substitution/insert/delete) — used to tolerate minor
-// misspellings/variants in CSV headers (e.g. "Postion", "Rnak", "Ranking")
-// when an exact synonym match fails. Transposition matters here since it's
-// one of the most common typo patterns (swapped adjacent letters).
-function levenshtein(a, b) {
-  const m = a.length, n = b.length;
-  if (!m) return n;
-  if (!n) return m;
-  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
-  for (let i = 0; i <= m; i++) dp[i][0] = i;
-  for (let j = 0; j <= n; j++) dp[0][j] = j;
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      dp[i][j] = a[i-1] === b[j-1] ? dp[i-1][j-1]
-        : 1 + Math.min(dp[i-1][j], dp[i][j-1], dp[i-1][j-1]);
-      if (i > 1 && j > 1 && a[i-1] === b[j-2] && a[i-2] === b[j-1]) {
-        dp[i][j] = Math.min(dp[i][j], dp[i-2][j-2] + 1);
-      }
-    }
-  }
-  return dp[m][n];
-}
-
-// Known header spellings per field, normalized (lowercase, alphanumeric only)
-// at match time. Position/team/rank/tier/id/adp/target intentionally have no
-// positional fallback if unmatched — a wrong guess (e.g. grabbing the tier
-// column as rank) silently produces bogus data, so an unmatched field is left
-// absent rather than guessed.
-const CSV_FIELD_SYNONYMS = {
-  name:     ['name','player','playername','fullname'],
-  position: ['position','pos'],
-  team:     ['team','tm','nflteam'],
-  rank:     ['rank','rk','overallrank','overall','ranking'],
-  tier:     ['tier','tiers','tierlevel'],
-  id:       ['sleeperid','playerid','id'],
-  adp:      ['adp'],
-  target:   ['target','targets','targeted'],
-};
-
-// Maps CSV header cells to known fields regardless of column order, first by
-// exact synonym match, then (for anything left unresolved) by closest fuzzy
-// match — so slightly relabeled or reordered headers still get picked up.
-function matchCsvColumns(headerCells) {
-  const norm = s => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const cells = headerCells.map(norm);
-  const used = new Set();
-  const result = {};
-  const fields = Object.keys(CSV_FIELD_SYNONYMS);
-  for (const field of fields) {
-    const i = cells.findIndex((c, idx) => !used.has(idx) && CSV_FIELD_SYNONYMS[field].includes(c));
-    if (i >= 0) { result[field] = i; used.add(i); }
-  }
-  for (const field of fields) {
-    if (result[field] !== undefined) continue;
-    let best = -1, bestDist = Infinity;
-    cells.forEach((c, idx) => {
-      if (used.has(idx) || !c) return;
-      for (const syn of CSV_FIELD_SYNONYMS[field]) {
-        const dist = levenshtein(c, syn);
-        const threshold = Math.max(1, Math.floor(syn.length / 3));
-        if (dist <= threshold && dist < bestDist) { bestDist = dist; best = idx; }
-      }
-    });
-    if (best >= 0) { result[field] = best; used.add(best); }
-  }
-  return result;
-}
-
 function loadCSV(event) {
   const file = event.target.files[0];
   if (!file) return;
@@ -627,72 +558,47 @@ function loadCSV(event) {
   reader.onload = async (e) => {
     try {
       await loadPlayers();
-      const rows = csvTable(e.target.result);
-      const headerCells = rows[0] || [];
-      const m = matchCsvColumns(headerCells);
-      // Name has a positional fallback (first column) since it's always
-      // required; every other field is left absent (-1) if unmatched.
-      const iName   = m.name ?? 0;
-      const iPos    = m.position ?? -1;
-      const iTeam   = m.team ?? -1;
-      const iRank   = m.rank ?? -1;
-      const iTier   = m.tier ?? -1;
-      const iId     = m.id ?? -1;
-      const iAdp    = m.adp ?? -1;
-      const iTarget = m.target ?? -1;
-      if (iRank < 0 && iTier < 0) {
-        throw new Error("couldn't find a rank or tier column");
-      }
+      // Shared reader (shared-core.js): Player + Rank or Tier required, any order.
+      const sheet = rankSheetParse(e.target.result);
       // Whether every row gets its own individually-meaningful rank (from the
       // file) vs. only a tier — drives whether the list view shows that raw
       // rank or falls back to a tier-averaged one (see renderTrackerListHtml).
-      const hasFileRank = iRank >= 0;
-
+      const hasFileRank = sheet.rankFrom === 'column' || !!sheet.cols.posRank;
       const parsed = [];
       const targets = new Set();
-      for (let i = 1; i < rows.length; i++) {
-        const cols = rows[i];
-        if (!cols[iName]) continue;
-        const team = normTeamAbbr(iTeam >= 0 ? cols[iTeam] : '');
-        // Sleeper player IDs are always numeric strings — reject anything else
-        // (e.g. a mis-mapped column) so it falls through to name matching.
-        let sleeperId = (iId >= 0 && /^\d+$/.test(cols[iId] || '')) ? cols[iId] : '';
-        // Fuzzy match by name+team if no ID. normName() strips punctuation/spacing
-        // so "AJ Brown"/"A.J. Brown" and similar variants match either way.
+      for (const r of sheet.rows) {
+        const team = normTeamAbbr(r.team || '');
+        let sleeperId = r.id && S.players[r.id] ? r.id : '';
+        // Name + team when there's no id; normName() folds "A.J."/"AJ" and the like.
         if (!sleeperId) {
-          const nName = normName(cols[iName]);
-          const teamMatch = Object.entries(S.players).find(([, p]) =>
-            normName(p.full_name) === nName && (!team || normTeamAbbr(p.team) === team)
+          const nName = normName(r.name);
+          const teamMatch = team && Object.entries(S.players).find(([, p]) =>
+            normName(p.full_name) === nName && normTeamAbbr(p.team) === team
           );
           sleeperId = teamMatch ? teamMatch[0] : (S._playersByName[nName] || '');
         }
-        // Prefer Sleeper's canonical spelling (e.g. "A.J. Brown") once matched,
-        // rather than however the CSV happened to write the name.
+        // Prefer Sleeper's canonical spelling once matched.
         const canonicalName = sleeperId ? S.players[sleeperId]?.full_name : null;
-        if (sleeperId && iTarget >= 0 && /^(1|true|yes|y|x)$/i.test(cols[iTarget] || '')) targets.add(String(sleeperId));
-        // Prefer the CSV's own ADP column when present; otherwise pull the
-        // selected draft's league-format ADP if one's resolved, else fall back
-        // to Sleeper's blended ADP (search_rank) — so the list view's ADP
-        // column isn't just blank for rankings files that don't track it.
-        const csvAdp = iAdp >= 0 ? cols[iAdp] : '';
+        if (sleeperId && r.target) targets.add(String(sleeperId));
+        // The file's ADP when it has one; else the draft's league-format ADP,
+        // else Sleeper's blended search_rank.
         const fallbackAdp = sleeperId ? ((T.leagueAdp?.map?.[sleeperId]) ?? (S.players[sleeperId]?.search_rank ?? '')) : '';
-        const csvRank = iRank >= 0 ? parseInt(cols[iRank]) : NaN;
         parsed.push({
-          rank: Number.isFinite(csvRank) ? csvRank : i,
-          name: canonicalName || cols[iName],
-          pos:  (iPos >= 0 ? cols[iPos] : '').toUpperCase(),
+          rank: r.rank,
+          name: canonicalName || r.name,
+          pos:  r.pos || (sleeperId ? (S.players[sleeperId]?.position || '') : ''),
           team: team || '',
           sleeper_id: sleeperId,
-          adp:  csvAdp !== '' ? csvAdp : fallbackAdp,
-          _adpFromFile: csvAdp !== '',
-          tier: iTier >= 0 ? cols[iTier] : '',
+          adp:  r.adp != null ? r.adp : fallbackAdp,
+          _adpFromFile: r.adp != null,
+          tier: r.tier != null ? String(r.tier) : '',
           _rankFromFile: hasFileRank,
         });
       }
       T.rankings = parsed;
       T.posFilter = 'ALL';
       T.targets = targets;
-      st.textContent = '✦ Loaded ' + parsed.length + ' players from CSV' + (targets.size ? ' (' + targets.size + ' targets)' : '');
+      st.textContent = '✦ Loaded ' + parsed.length + ' players from CSV' + (targets.size ? ' (' + targets.size + ' targets)' : '') + ' — ' + rankSheetSummary(sheet);
       st.className = 'setup-status ok';
       saveTrackerRankings('csv', { filename: file.name });
       renderTrackerBody();

@@ -218,6 +218,7 @@ async function deleteUserAccount(userId, env) {
     env.DB.prepare('DELETE FROM user_rankings WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM user_tier_picks WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM user_rankings_meta WHERE user_id = ?').bind(userId),
+    env.DB.prepare('DELETE FROM ranking_values WHERE owner_user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM named_ranking_players WHERE set_id IN (SELECT id FROM named_ranking_sets WHERE owner_user_id = ?)').bind(userId),
     env.DB.prepare('DELETE FROM named_ranking_set_shares WHERE set_id IN (SELECT id FROM named_ranking_sets WHERE owner_user_id = ?) OR shared_with_user_id = ?').bind(userId, userId),
     env.DB.prepare('DELETE FROM named_ranking_sets WHERE owner_user_id = ?').bind(userId),

@@ -261,7 +261,8 @@ function wvRankSourceHtml() {
   let pick;
   if (R.src === 'csv') {
     pick = `<input type="file" id="wv-file" accept=".csv,.txt" class="wv-file-input" onchange="wvUploadRankings(this)" />
-      ${R.rows.length && R.label ? '' : `<span style="font-family:var(--font-body),serif;font-size:0.82rem;font-style:italic;color:var(--brown-light);">CSV with a Player column (Position / Overall / Team / Tier read if present), or one name per line</span>`}`;
+      ${R.csvError ? `<span style="color:var(--c-red);font-size:0.85rem;">${esc(R.csvError)}</span>` : ''}
+      <span style="font-family:var(--font-body),serif;font-size:0.78rem;font-style:italic;color:var(--brown-light);display:block;margin-top:4px;">${R.rows.length && R.label && R.cols ? esc(R.cols) : rankSheetHelpHtml(['pos', 'team', 'tier', 'posRank', 'ppg', 'bye'])}</span>`;
   } else if (!S.auth) {
     pick = `<span style="font-style:italic;color:var(--brown-light);font-size:0.85rem;">Sign in to use your My Ranks sets</span>`;
   } else if (WV.mrError) {
@@ -887,70 +888,32 @@ function wvSetMode(mode) {
   renderWaivers();
 }
 
-// Rankings CSV → [{name, pos, rank, pid}]. Columns are located by HEADER TEXT,
-// not by position: exports differ (this app's own sheet leads with an "Overall"
-// index column, a plain list leads with the name), and reading column 0 as the
-// name is what silently turned every row of such a sheet into
-// {name:"1", rank:NaN, pid:null} — rows loaded, nothing ever matched.
-const WV_RANK_COLS = {
-  name: ['PLAYER', 'NAME', 'PLAYER NAME', 'FULL NAME'],
-  pos:  ['POSITION', 'POS'],
-  rank: ['OVERALL', 'OVERALL RANK', 'RANK', 'RK', '#'],
-  team: ['TEAM', 'NFL TEAM', 'TM'],
-  // Read when present, all optional — they only decorate the grid.
-  posRank: ['POSITIONAL RANK', 'POS RANK', 'POSITION RANK'],
-  tier: ['TIER'],
-  ppg:  ['PPG', 'POINTS PER GAME'],
-  bye:  ['BYE', 'BYE WEEK'],
-};
-
-// A row is the header iff it carries a recognizable NAME column — that is the
-// one field the parser can't work without.
-function wvRankHeaderIdx(row) {
-  const idx = {};
-  (row || []).forEach((h, i) => {
-    const k = String(h || '').trim().toUpperCase();
-    for (const field in WV_RANK_COLS) {
-      if (idx[field] === undefined && WV_RANK_COLS[field].includes(k)) idx[field] = i;
-    }
-  });
-  return idx.name === undefined ? null : idx;
-}
-
+// Rankings CSV → [{name, pos, rank, pid}], read by the shared rankSheetParse
+// (shared-core.js): columns found by header text in any order, Player + Rank
+// (or Tier) required, Position / Team / Tier / Pos rank / PPG / Bye optional.
 async function wvUploadRankings(input) {
   const file = input.files[0];
   if (!file) return;
   const text = await file.text();
   await loadPlayers();
-
-  // Real CSV split (quoted fields, BOM stripped) — shared with the weekly sheet.
-  const rows = csvRows(text).filter(r => r.some(c => String(c || '').trim()));
-  const idx  = rows.length ? wvRankHeaderIdx(rows[0]) : null;
-  const col  = idx || { name: 0, pos: 1, rank: 2 };   // bare "Name, Position, Rank" fallback
-  let body   = idx ? rows.slice(1) : rows;
-  // Unrecognized header on the fallback path: test the PARSED cell, not the raw
-  // line — a quoted first field ("Player") never matched the old raw-line regex.
-  if (!idx && body.length && /^(rank|player|name|pos|overall)$/i.test(String(body[0][0] || '').trim())) body = body.slice(1);
+  const R = wvRanks();
+  let sheet;
+  try { sheet = rankSheetParse(text); }
+  catch (e) { R.csvError = e.message; wvRedrawSource(); return; }
 
   const rankings = [];
-  let unmatched = 0, autoRank = 1;
-  for (const r of body) {
-    const cell = k => (col[k] === undefined ? '' : String(r[col[k]] ?? '').trim());
-    const name = cell('name');
-    if (!name) continue;
-    const n   = parseInt(cell('rank'), 10);
-    const pid = luMatchRankRow(name, cell('team'));
+  let unmatched = 0;
+  for (const r of sheet.rows) {
+    const pid = (r.id && S.players[r.id] ? r.id : null) || luMatchRankRow(r.name, r.team);
     if (!pid) unmatched++;
     rankings.push({
-      name, pos: cell('pos'), rank: isFinite(n) ? n : autoRank, pid: pid || null,
-      posRank: luNum(cell('posRank')), tier: cell('tier') || null,
-      team: cell('team'), ppg: luNum(cell('ppg')), bye: cell('bye'),
+      name: r.name, pos: r.pos || luNormPos(S.players[pid]?.position) || '', rank: r.rank, pid: pid || null,
+      posRank: r.posRank, tier: r.tier != null ? String(r.tier) : null,
+      team: r.team, ppg: r.ppg, bye: r.bye,
     });
-    autoRank++;
   }
-
-  const R = wvRanks();
-  Object.assign(R, { rows: rankings, unmatched, label: file.name });
+  Object.assign(R, { rows: rankings, unmatched, label: file.name, csvError: null,
+                     cols: rankSheetSummary(sheet) + (sheet.warnings.length ? ' · ' + sheet.warnings.join(' ') : '') });
   wvRedrawSource();
   wvRedrawBody();
 }
