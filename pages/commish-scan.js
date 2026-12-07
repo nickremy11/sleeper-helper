@@ -17,8 +17,8 @@
 //
 // Returns issues: [{level, kind, slot, player, reasons, fix}]
 //   level 'red'    — a problem the roster can fix right now
-//         'yellow' — a problem nothing on the bench can fix (pick-up needed)
-//         'orange' — a problem in a slot whose game has already kicked off
+//         'yellow' — a problem nothing on the bench can (or could) fix — "Caution", drawn BLUE
+//         'orange' — too late: kicked off, though a fix existed before kickoff
 //   kind  'empty' | 'problem' | 'bench'
 
 const CM_OUT = new Set(['OUT', 'IR', 'SUS', 'NA', 'PUP', 'DNR', 'COV', 'DNP', 'O',
@@ -112,7 +112,14 @@ function cmScanTeam(team, opts = {}) {
     if (cmHurtInGame(c)) return;
     const reasons = cmProblems(c, opts);
     if (reasons.length) {
-      if (c.locked) { issues.push({ level: 'orange', kind: 'problem', slot: s.label, player: c, reasons, fix: null }); return; }
+      if (c.locked) {
+        // Kicked off: orange if the bench had a usable replacement before kickoff,
+        // caution if it didn't (e.g. a QB projected 0 with only 0-projected QBs behind him).
+        issues.push(late()
+          ? { level: 'orange', kind: 'problem', slot: s.label, player: c, reasons, fix: null }
+          : { level: 'yellow', kind: 'problem', slot: s.label, player: c, reasons: [...reasons, 'nothing on the bench could replace him'], fix: null });
+        return;
+      }
       const fix = cmBestFill(team, i, opts);
       if (fix) { issues.push({ level: 'red', kind: 'problem', slot: s.label, player: c, reasons, fix }); return; }
       const was = late();

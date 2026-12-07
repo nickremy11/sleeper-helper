@@ -61,7 +61,7 @@ test('a bench player whose game has started can\'t be the fix: too late → oran
 
 test('after kickoff a problem starter is orange', () => {
   const t = base(); Object.assign(t.slots[1].cur, { inj: 'Out', locked: true, proj: 0 });
-  const [x] = cmScanTeam(t);
+  const [x] = cmScanTeam(t);   // RB3 on the bench was a usable fix before kickoff
   assert.strictEqual(x.level, 'orange');
 });
 
@@ -91,6 +91,15 @@ test('ruled Out after his game started (still projected) → ignored; Out before
   t.bench.push(P('Q2', 'QB', { proj: 18, locked: true }));
   assert.deepStrictEqual(cmScanTeam(t), []);
   t.slots[0].cur.proj = 0;
+  assert.strictEqual(cmScanTeam(t)[0].level, 'orange');
+});
+
+test('kicked-off QB projected 0 with only 0-projected QBs behind him → caution, not orange', () => {
+  const t = base(); Object.assign(t.slots[0].cur, { name: 'Gabriel', proj: 0, locked: true });
+  t.bench = [P('QB2', 'QB', { proj: 0 }), P('QB3', 'QB', { proj: 0, locked: true })];
+  const [x] = cmScanTeam(t);
+  assert.strictEqual(x.level, 'yellow');
+  t.bench.push(P('QB4', 'QB', { proj: 14, locked: true }));
   assert.strictEqual(cmScanTeam(t)[0].level, 'orange');
 });
 
