@@ -62,6 +62,15 @@ CREATE TABLE IF NOT EXISTS scoreboard_favorites (
   PRIMARY KEY (user_id, league_id)
 );
 
+-- Commish's Corner: per-league overrides of "show the leagues I'm commissioner of".
+-- on_flag 1 = added (not commish), 0 = hidden (commish). Whole set via /api/commish/leagues.
+CREATE TABLE IF NOT EXISTS commish_leagues (
+  user_id    TEXT    NOT NULL,
+  league_id  TEXT    NOT NULL,
+  on_flag    INTEGER NOT NULL,
+  PRIMARY KEY (user_id, league_id)
+);
+
 -- ── ROI Tracker ──────────────────────────────────────────────────────────────
 -- A league is one row however many seasons it runs; its seasons are joined to
 -- it by roi_seasons.league_id. `id` is client-generated. `platform` is

@@ -33,6 +33,8 @@
  *   POST /api/feedback            → Help & Feedback form, mailed to ADMIN_EMAIL (feedback.js)
  *   GET  /api/scoreboard/favorites → {favs: [leagueId]} — Scoreboard's pinned leagues (auth required)
  *   POST /api/scoreboard/favorites → {favs: [leagueId]} replaces the whole set (auth required)
+ *   GET  /api/commish/leagues     → {leagues: {leagueId: 0|1}} — Commish's Corner overrides (auth required)
+ *   POST /api/commish/leagues     → same shape, replaces the whole set (auth required)
  *   GET  /api/roi                 → ROI Tracker ledger (leagues + seasons) for logged-in user
  *   POST /api/roi                 → upsert/delete ROI leagues + seasons
  *   GET  /api/eliteffl/picks            → all Elite FFL draft-history rows (public)
@@ -227,6 +229,10 @@ export default {
 
     if (url.pathname === '/api/scoreboard/favorites') {
       return handleScoreboardFavorites(request, env);
+    }
+
+    if (url.pathname === '/api/commish/leagues') {
+      return handleCommishLeagues(request, env);
     }
 
     if (url.pathname === '/api/roi') {
@@ -692,6 +698,54 @@ async function handleScoreboardFavorites(request, env) {
   }
 
   return new Response('Method not allowed', { status: 405, headers: CORS });
+}
+
+// ── Commish's Corner league list ──────────────────────────────────────────────
+// Leagues where the user is commissioner show by default; a row here overrides
+// that one league: on = 1 (added, though not commish) or 0 (hidden, though commish).
+// POST replaces the whole set, like Scoreboard favourites.
+const COMMISH_MAX = 500;
+
+async function handleCommishLeagues(request, env) {
+  const cors = getCors(request);
+  const user = await getAuthUser(request, env);
+  if (!user) {
+    return new Response(JSON.stringify({ error: 'Not authenticated' }), { status: 401, headers: cors });
+  }
+  const json = obj => new Response(JSON.stringify(obj), {
+    headers: { ...cors, 'Content-Type': 'application/json;charset=UTF-8', 'Cache-Control': 'no-store' },
+  });
+
+  if (request.method === 'GET') {
+    const rows = await env.DB.prepare(
+      'SELECT league_id, on_flag FROM commish_leagues WHERE user_id = ?'
+    ).bind(user.user_id).all();
+    const leagues = {};
+    for (const r of rows.results || []) leagues[r.league_id] = r.on_flag ? 1 : 0;
+    return json({ leagues });
+  }
+
+  if (request.method === 'POST') {
+    let body;
+    try { body = await request.json(); } catch {
+      return new Response('Invalid JSON', { status: 400, headers: cors });
+    }
+    const map = body?.leagues;
+    if (!map || typeof map !== 'object' || Array.isArray(map)) {
+      return new Response('leagues must be an object', { status: 400, headers: cors });
+    }
+    const entries = Object.entries(map).filter(([id, v]) => id && id.length <= 64 && (v === 0 || v === 1));
+    if (entries.length > COMMISH_MAX) return new Response('Too many leagues', { status: 400, headers: cors });
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM commish_leagues WHERE user_id = ?').bind(user.user_id),
+      ...entries.map(([id, v]) => env.DB.prepare(
+        'INSERT INTO commish_leagues (user_id, league_id, on_flag) VALUES (?, ?, ?)'
+      ).bind(user.user_id, id, v)),
+    ]);
+    return json({ ok: true, leagues: Object.fromEntries(entries) });
+  }
+
+  return new Response('Method not allowed', { status: 405, headers: cors });
 }
 
 // ── ROI Tracker ───────────────────────────────────────────────────────────────
