@@ -50,7 +50,8 @@ function cmInjLabel(s) {
 }
 
 // Someone who could be put in today: healthy, has a game, a projection, not kicked off.
-const cmStartable = (p, opts) => !p.locked && !p.unknown && cmProblems(p, opts).length === 0;
+// opts.ignoreLock asks "was there a fix before kickoff?" — for the orange case.
+const cmStartable = (p, opts) => (!p.locked || opts.ignoreLock) && !p.unknown && cmProblems(p, opts).length === 0;
 const cmFits = (elig, p) => (p.poss && p.poss.length ? p.poss : [p.pos]).some(x => elig.includes(x));
 
 // Every way bench player b can take slot i: directly, or by sliding a starter from
@@ -93,18 +94,26 @@ function cmScanTeam(team, opts = {}) {
   const issues = [];
   team.slots.forEach((s, i) => {
     const c = s.cur;
+    // No fix now, but one before kickoff: too late, not a roster hole → orange.
+    const late = () => cmBestFill(team, i, { ...opts, ignoreLock: true });
     if (!c) {
       const fix = cmBestFill(team, i, opts);
-      issues.push({ level: fix ? 'red' : 'yellow', kind: 'empty', slot: s.label, player: null,
-        reasons: [fix ? 'empty slot' : 'empty slot — nothing on the bench can fill it'], fix });
+      if (fix) { issues.push({ level: 'red', kind: 'empty', slot: s.label, player: null, reasons: ['empty slot'], fix }); return; }
+      const was = late();
+      issues.push(was
+        ? { level: 'orange', kind: 'empty', slot: s.label, player: null, reasons: ['empty slot — everyone who could fill it has played'], fix: null }
+        : { level: 'yellow', kind: 'empty', slot: s.label, player: null, reasons: ['empty slot — nothing on the bench can fill it'], fix: null });
       return;
     }
     const reasons = cmProblems(c, opts);
     if (reasons.length) {
       if (c.locked) { issues.push({ level: 'orange', kind: 'problem', slot: s.label, player: c, reasons, fix: null }); return; }
       const fix = cmBestFill(team, i, opts);
-      issues.push({ level: fix ? 'red' : 'yellow', kind: 'problem', slot: s.label, player: c,
-        reasons: fix ? reasons : [...reasons, 'nothing on the bench can replace him'], fix });
+      if (fix) { issues.push({ level: 'red', kind: 'problem', slot: s.label, player: c, reasons, fix }); return; }
+      const was = late();
+      issues.push(was
+        ? { level: 'orange', kind: 'problem', slot: s.label, player: c, reasons: [...reasons, 'everyone who could replace him has played'], fix: null }
+        : { level: 'yellow', kind: 'problem', slot: s.label, player: c, reasons: [...reasons, 'nothing on the bench can replace him'], fix: null });
       return;
     }
     if (opts.projKnown === false || c.unknown) return;

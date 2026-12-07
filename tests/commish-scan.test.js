@@ -50,9 +50,13 @@ test('an empty RB slot is fixable through the flex: flex RB slides over, bench W
   assert.strictEqual(x.fix.via.player.name, 'R4');
 });
 
-test('a bench player whose game has started can\'t be the fix', () => {
-  const t = base(); t.slots[1].cur.inj = 'IR'; t.bench = [P('RB3', 'RB', { locked: true })];
-  assert.strictEqual(cmScanTeam(t)[0].level, 'yellow');
+test('a bench player whose game has started can\'t be the fix: too late → orange, not caution', () => {
+  const t = base(); t.slots[1].cur.bye = true; t.bench = [P('RB3', 'RB', { locked: true })];
+  const [x] = cmScanTeam(t);
+  assert.strictEqual(x.level, 'orange');
+  assert.strictEqual(x.fix, null);
+  const e = base(); e.slots[1].cur = null; e.bench = [P('RB3', 'RB', { locked: true })];
+  assert.strictEqual(cmScanTeam(e)[0].level, 'orange');
 });
 
 test('after kickoff a problem starter is orange', () => {
