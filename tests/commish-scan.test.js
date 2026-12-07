@@ -60,7 +60,7 @@ test('a bench player whose game has started can\'t be the fix: too late → oran
 });
 
 test('after kickoff a problem starter is orange', () => {
-  const t = base(); t.slots[1].cur.inj = 'Out'; t.slots[1].cur.locked = true;
+  const t = base(); Object.assign(t.slots[1].cur, { inj: 'Out', locked: true, proj: 0 });
   const [x] = cmScanTeam(t);
   assert.strictEqual(x.level, 'orange');
 });
@@ -84,6 +84,14 @@ test('season PPG has to agree when both have played 2+ games', () => {
   assert.deepStrictEqual(cmScanTeam(t), []);
   t.slots[3].cur.gp = 1;   // too few games to argue with the projection
   assert.strictEqual(cmScanTeam(t).length, 1);
+});
+
+test('ruled Out after his game started (still projected) → ignored; Out before kickoff (proj 0) still orange', () => {
+  const t = base(); Object.assign(t.slots[0].cur, { inj: 'Out', locked: true, proj: 22.3 });
+  t.bench.push(P('Q2', 'QB', { proj: 18, locked: true }));
+  assert.deepStrictEqual(cmScanTeam(t), []);
+  t.slots[0].cur.proj = 0;
+  assert.strictEqual(cmScanTeam(t)[0].level, 'orange');
 });
 
 test('locked starter with a clearly better benched player → orange', () => {

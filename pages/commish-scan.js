@@ -31,6 +31,8 @@ const CM_BENCH_MIN_GAIN  = 6;      // projected points
 const CM_BENCH_MIN_RATIO = 1.75;   // bench proj ÷ starter proj
 const CM_PPG_MIN_GP      = 2;
 
+// Out with a real projection and his game under way = ruled out after kickoff.
+const cmHurtInGame = p => !!p.locked && cmIsOut(p.inj) && p.proj > 0;
 const cmIsOut = s => CM_OUT.has(String(s || '').toUpperCase().replace(/\s+/g, '_'));
 
 // Why this player shouldn't be in a lineup this week ([] = nothing wrong).
@@ -105,6 +107,9 @@ function cmScanTeam(team, opts = {}) {
         : { level: 'yellow', kind: 'empty', slot: s.label, player: null, reasons: ['empty slot — nothing on the bench can fill it'], fix: null });
       return;
     }
+    // Hurt during his game: Out now, but he was projected and his game has started,
+    // so he was a fine start when the lineup locked. Not a lineup problem this week.
+    if (cmHurtInGame(c)) return;
     const reasons = cmProblems(c, opts);
     if (reasons.length) {
       if (c.locked) { issues.push({ level: 'orange', kind: 'problem', slot: s.label, player: c, reasons, fix: null }); return; }
@@ -143,5 +148,5 @@ function cmWorst(issues) {
 }
 
 const cmApi = { CM_OUT, CM_BENCH_MIN_GAIN, CM_BENCH_MIN_RATIO, CM_PPG_MIN_GP,
-  cmIsOut, cmProblems, cmFillPlan, cmBestFill, cmClearlyBetter, cmScanTeam, cmWorst };
+  cmIsOut, cmHurtInGame, cmProblems, cmFillPlan, cmBestFill, cmClearlyBetter, cmScanTeam, cmWorst };
 if (typeof module !== 'undefined' && module.exports) module.exports = cmApi;
