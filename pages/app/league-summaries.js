@@ -158,10 +158,10 @@ async function lsLoadEspnLeague(lg) {
 
     const rosterPlayers = {}, rosterStats = {}, rosterNames = {};
     for (const t of teams) {
-      // ESPN's modern shape is a single `name`; older payloads split it into
-      // location + nickname. Scout renders these on its result cards — ESPN has
-      // no /users endpoint to resolve a team id against the way Sleeper does.
-      rosterNames[t.id] = t.name || [t.location, t.nickname].filter(Boolean).join(' ') || ('Team ' + t.id);
+      // Owner (ESPN display name, from members) first, team name second — the
+      // site rule. Scout renders these on its result cards — ESPN has no /users
+      // endpoint to resolve a team id against the way Sleeper does.
+      rosterNames[t.id] = shOwnerLabel(shEspnOwner(d, t), shEspnTeamName(t), 'Team ' + t.id);
       const pids = [];
       for (const entry of (t.roster?.entries || [])) {
         const pl  = entry.playerPoolEntry?.playerPoolEntry?.player || entry.playerPoolEntry?.player;
@@ -691,7 +691,7 @@ async function lsGzComputeLeague(lgId) {
   ]);
   if (!rosters?.length) throw new Error('No rosters returned');
   const uMap = Object.fromEntries((users || []).map(u =>
-    [u.user_id, u.metadata?.team_name || u.display_name || u.username]));
+    [u.user_id, shOwnerLabel(...shSleeperUserNames(u))]));
 
   // Walk past weeks' matchups for each roster's realized scores, used both to
   // infer weeks-survived and to blend actual performance into the projection.

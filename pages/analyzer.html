@@ -395,7 +395,7 @@
   </div>
 
   <script src="/shared-nav.js?v=20261204"></script>
-  <script src="/shared-core.js?v=20261130"></script>
+  <script src="/shared-core.js?v=20261207"></script>
   <script src="/shared-utils.js?v=20261129"></script>
   <script src="/league-engine.js?v=20261127"></script>
   <script src="/shared-auth.js?v=20261124"></script>
@@ -1213,7 +1213,7 @@
       });
 
       return {
-        rosterId: team.id, teamName: team.name || null, ownerName: null,
+        rosterId: team.id, teamName: shEspnTeamName(team) || null, ownerName: shEspnOwner(espnRes, team) || null,
         wins, losses, ties, fpts,
         apW: 0, apL: 0, apT: 0,   // filled by applyAllPlay once the schedule is in
         overall: Math.round(overall),
@@ -1627,8 +1627,9 @@
     const cards = sorted.map((team, i) => {
       const rank    = i + 1;
       const rankCls = rank <= 3 ? ` az-rank-${rank}` : '';
-      const display = team.ownerName || team.teamName || ('Team ' + team.rosterId);
-      const ownerLn = team.teamName && team.ownerName ? `<div class="az-owner-name">${esc(team.teamName)}</div>` : '';
+      const display = shOwnerName(team.ownerName, team.teamName, 'Team ' + team.rosterId);
+      const sub     = shOwnerSub(team.ownerName, team.teamName);
+      const ownerLn = sub ? `<div class="az-owner-name">${esc(sub)}</div>` : '';
 
       const rankCellsHtml = rankCols.map(col => {
         if (col.key === 'record' || col.key === 'allplay') {
@@ -2216,7 +2217,7 @@
     if (!result) return `<div class="az-tgt-empty">Sign in and set your Sleeper username to see trade targets.</div>`;
 
     const { myTeam, myPref, needs, targets } = result;
-    const myDisplay = myTeam.teamName || myTeam.ownerName || ('Team ' + myTeam.rosterId);
+    const myDisplay = shOwnerLabel(myTeam.ownerName, myTeam.teamName, 'Team ' + myTeam.rosterId);
 
     // Pref chip
     const archHtml = myPref === 'contender'
@@ -2241,7 +2242,7 @@
     const targetsHtml = targets.length === 0
       ? `<div class="az-tgt-empty">No clear trade targets found for this league.</div>`
       : targets.map(({ team, archetype, reasons }) => {
-          const tDisplay = team.teamName || team.ownerName || ('Team ' + team.rosterId);
+          const tDisplay = shOwnerLabel(team.ownerName, team.teamName, 'Team ' + team.rosterId);
           const tArchHtml = archetype === 'contender'
             ? `<span class="az-tgt-arch az-tgt-arch-c" style="font-size:0.68rem;">Contender</span>`
             : `<span class="az-tgt-arch az-tgt-arch-r" style="font-size:0.68rem;">Rebuilder</span>`;
@@ -2331,11 +2332,9 @@
       .slice()
       .sort((a, b) => (ranks.overall?.[a.rosterId] || 99) - (ranks.overall?.[b.rosterId] || 99))
       .map(t => {
-        // team name first, same priority as the rest of the page's team displays
-        // (renderAll's cards, Trade Targets) — ownerName alone falls back to a
-        // meaningless "Team N" for leagues where it isn't set.
-        const name  = t.teamName || t.ownerName || ('Team ' + t.rosterId);
-        const owner = (t.ownerName && t.ownerName !== name) ? t.ownerName : null;
+        // Username first, team name second (shOwnerName — the site rule).
+        const name  = shOwnerName(t.ownerName, t.teamName, 'Team ' + t.rosterId);
+        const owner = shOwnerSub(t.ownerName, t.teamName) || null;
         const rank  = ranks.overall?.[t.rosterId];
         const rec   = `${t.wins}-${t.losses}`;
         return `<a class="az-trade-item" target="_blank" rel="noopener" href="/trade-analyzer?league=${encodeURIComponent(lgId)}&b=${t.rosterId}">

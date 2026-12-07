@@ -131,7 +131,7 @@ function moChoosePick(d, rid, round) {
 function moTeamName(d, rid) {
   const ro = (d?.rosters || []).find(r => r.roster_id === rid);
   const u = (d?.users || []).find(x => x.user_id === ro?.owner_id);
-  return u?.metadata?.team_name || u?.display_name || ('Team ' + rid);
+  return shOwnerLabel(...shSleeperUserNames(u), 'Team ' + rid);
 }
 function moAssetLabel(d, a) {
   if (a.kind === 'player') {

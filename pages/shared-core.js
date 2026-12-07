@@ -8,6 +8,34 @@ const SH_API = (location.hostname === 'helper.ffhistorian.com' || /(^|\.)sleeper
   : 'https://helper.ffhistorian.com/api';
 const MYRANKS_API = 'https://myranks.ffhistorian.com';
 
+// ── Naming a team: USERNAME first, team name second ────────────────────────
+// Site-wide rule (Dec 2026): a team is shown as its manager's username; the team
+// name, when there is one and it says something different, rides along second.
+// Only one known → that one. Every page that names a team goes through these.
+function shOwnerName(username, teamName, fallback = '') {
+  return String(username || '').trim() || String(teamName || '').trim() || fallback;
+}
+// The secondary line: the team name, only when it isn't already the primary.
+function shOwnerSub(username, teamName) {
+  const n = shOwnerName(username, teamName), t = String(teamName || '').trim();
+  return t && t !== n ? t : '';
+}
+// Both on one line, for places with room for only one: "username (Team Name)".
+function shOwnerLabel(username, teamName, fallback = '') {
+  const n = shOwnerName(username, teamName, fallback), t = shOwnerSub(username, teamName);
+  return t ? `${n} (${t})` : n;
+}
+// A Sleeper /users row → [username, team name].
+const shSleeperUserNames = u => [u?.display_name || u?.username || '', u?.metadata?.team_name || ''];
+// ESPN has no username; the owner's ESPN display name (members[], by
+// team.primaryOwner) is the closest thing. Needs the mTeam view.
+function shEspnOwner(res, team) {
+  const id = String(team?.primaryOwner || (team?.owners || [])[0] || '').toUpperCase();
+  const m = id && (res?.members || []).find(x => String(x.id || '').toUpperCase() === id);
+  return m ? (m.displayName || `${m.firstName || ''} ${m.lastName || ''}`.trim()) : '';
+}
+const shEspnTeamName = t => t?.name || [t?.location, t?.nickname].filter(Boolean).join(' ');
+
 // This account's MFL leagues for a season, straight from the saved list (no MFL
 // reads), as [{league_id: 'mfl_{year}_{id}', name}]. For league pickers.
 async function shMflLeagueList(season) {

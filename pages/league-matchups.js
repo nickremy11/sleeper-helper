@@ -158,7 +158,7 @@ async function fetchEspnLeagueMatchup(league, week = S.week) {
       league,
       myMatchup:  { starters: my.starters,  players: my.starters,  players_points: my.players_points, points: my.total, line: my.line, bench: my.bench },
       oppMatchup: oppTeam ? { starters: opp.starters, players: opp.starters, players_points: opp.players_points, points: opp.total, line: opp.line, bench: opp.bench } : null,
-      oppName: oppTeam ? (oppTeam.name || `${oppTeam.location || ''} ${oppTeam.nickname || ''}`.trim()) : null,
+      oppName: oppTeam ? shOwnerLabel(shEspnOwner(d, oppTeam), shEspnTeamName(oppTeam)) || null : null,
       // Offence only — miracle.js layers Sleeper's default K/DEF rules on top.
       scoring: (typeof crParseEspnScoring === 'function' ? crParseEspnScoring(d.settings)?.scoring : null) || {},
     };

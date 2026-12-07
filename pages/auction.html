@@ -456,7 +456,7 @@
   </div>
 
   <script src="/shared-nav.js?v=20261204"></script>
-  <script src="/shared-core.js?v=20261130"></script>
+  <script src="/shared-core.js?v=20261207"></script>
   <script src="/shared-utils.js?v=20261129"></script>
   <script src="/shared-auth.js?v=20261124"></script>
   <script>
@@ -2068,7 +2068,7 @@
       const usersById = new Map((users || []).map(u => [u.user_id, u]));
       window._sleeperTeams = (rosters || []).map(r => {
         const u = usersById.get(r.owner_id);
-        const name = u?.metadata?.team_name || u?.display_name || `Team ${r.roster_id}`;
+        const name = shOwnerLabel(...shSleeperUserNames(u), `Team ${r.roster_id}`);
         return { id: String(r.roster_id), name };
       });
 

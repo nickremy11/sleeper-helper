@@ -179,7 +179,7 @@ async function maddenOwnership(lg) {
         for (const team of (d.teams || [])) {
           const isMine = espnIsMyTeam(team, swid);
           if (isMine) mineRid.id = team.id;
-          const tname = team.name || [team.location, team.nickname].filter(Boolean).join(' ') || `Team ${team.id}`;
+          const tname = shOwnerLabel(shEspnOwner(d, team), shEspnTeamName(team), `Team ${team.id}`);
           rosters[team.id] = { name: tname, mine: isMine, players: [] };
           for (const e of (team.roster?.entries || [])) {
             const pl = e.playerPoolEntry?.playerPoolEntry?.player || e.playerPoolEntry?.player;
@@ -198,7 +198,7 @@ async function maddenOwnership(lg) {
           ? RS.leagueRosters[lg.league_id] : api('/league/' + lg.league_id + '/rosters'),
         leagueUsers(lg.league_id),
       ]);
-      const uName = Object.fromEntries((users || []).map(u => [u.user_id, u.metadata?.team_name || u.display_name || u.username]));
+      const uName = Object.fromEntries((users || []).map(u => [u.user_id, shOwnerLabel(...shSleeperUserNames(u))]));
       const owner = {}, out = {};
       let myRid = null, count = 0;
       for (const r of (rosters || [])) {

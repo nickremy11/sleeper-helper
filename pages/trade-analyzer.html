@@ -321,7 +321,7 @@
   </div>
 
   <script src="/shared-nav.js?v=20261204"></script>
-  <script src="/shared-core.js?v=20261130"></script>
+  <script src="/shared-core.js?v=20261207"></script>
   <script src="/shared-utils.js?v=20261129"></script>
   <script src="/league-engine.js?v=20261127"></script>
   <script src="/shared-auth.js?v=20261124"></script>
@@ -438,7 +438,7 @@
     };
   }
 
-  function displayName(t) { return t.ownerName || t.teamName || ('Team ' + t.rosterId); }
+  function displayName(t) { return shOwnerName(t.ownerName, t.teamName, 'Team ' + t.rosterId); }
   function pickKey(k)  { return `k:${k.season}_${k.round}_${k.originalRosterId}`; }
   function playerKey(p){ return `p:${p.pid}`; }
 
@@ -787,7 +787,7 @@
       });
 
       const t = {
-        rosterId: team.id, teamName: team.name || null, ownerName: null,
+        rosterId: team.id, teamName: shEspnTeamName(team) || null, ownerName: shEspnOwner(espnRes, team) || null,
         wins, losses, fpts,
         overall: 0, posValues: { QB: 0, RB: 0, WR: 0, TE: 0, DL: 0 }, draft: 0,
         playerList, pickList: [], standing: 0, playoffOdds: null, byeOdds: null, lastPlaceOdds: null,
@@ -1250,7 +1250,7 @@
       return `<div class="ta-team-card${cls}" onclick="selectTeam(${rid})">
         ${badge}
         <div class="ta-team-name">${esc(displayName(t))}</div>
-        ${t.teamName ? `<div class="ta-team-owner">${esc(t.teamName)}</div>` : ''}
+        ${shOwnerSub(t.ownerName, t.teamName) ? `<div class="ta-team-owner">${esc(shOwnerSub(t.ownerName, t.teamName))}</div>` : ''}
         <div class="ta-team-record">${t.wins}-${t.losses} · #${ovrR} Overall${t.playoffOdds != null ? ' · ' + teamOddsHtml(t) : ''}</div>
       </div>`;
     }).join('');
@@ -1389,7 +1389,7 @@
         <div class="ta-panel-dot ${dotCls}"></div>
         <div class="ta-panel-hdr-info">
           <div class="ta-panel-title">${esc(displayName(team))}</div>
-          <div class="ta-panel-sub">${team.teamName ? esc(team.teamName) + ' · ' : ''}${team.wins}-${team.losses}${team.playoffOdds != null ? ' · ' + teamOddsHtml(team) : ''} · Sends ${routes.size} asset${routes.size !== 1 ? 's' : ''}</div>
+          <div class="ta-panel-sub">${shOwnerSub(team.ownerName, team.teamName) ? esc(shOwnerSub(team.ownerName, team.teamName)) + ' · ' : ''}${team.wins}-${team.losses}${team.playoffOdds != null ? ' · ' + teamOddsHtml(team) : ''} · Sends ${routes.size} asset${routes.size !== 1 ? 's' : ''}</div>
         </div>
         ${selVal > 0 ? `<div class="ta-panel-total">~${Number(Math.round(selVal)).toLocaleString()}</div>` : ''}
       </div>
@@ -1456,7 +1456,7 @@
     if (!available.length) return `<div class="ta-addteam-empty">No other teams in this league</div>`;
     return available.map(t => `<div class="ta-addteam-item" onclick="addTeamToTrade(${t.rosterId})">
       ${esc(displayName(t))}
-      ${t.teamName ? `<div class="ta-addteam-item-sub">${esc(t.teamName)}</div>` : ''}
+      ${shOwnerSub(t.ownerName, t.teamName) ? `<div class="ta-addteam-item-sub">${esc(shOwnerSub(t.ownerName, t.teamName))}</div>` : ''}
     </div>`).join('');
   }
 

@@ -29,6 +29,8 @@ const CM_OUT = new Set(['OUT', 'IR', 'SUS', 'NA', 'PUP', 'DNR', 'COV', 'DNP', 'O
 // Chase", never a defensible start/sit call.
 const CM_BENCH_MIN_GAIN  = 6;      // projected points
 const CM_BENCH_MIN_RATIO = 1.75;   // bench proj ÷ starter proj
+const CM_BENCH_IDP_RATIO = 2.5;    // IDP: Sleeper's IDP projections are too noisy for 1.75×
+const CM_IDP = new Set(['DL', 'LB', 'DB']);
 const CM_PPG_MIN_GP      = 2;
 
 // Out with a real projection and his game under way = ruled out after kickoff.
@@ -85,7 +87,8 @@ function cmBestFill(team, i, opts, pred = () => true) {
 
 function cmClearlyBetter(b, c) {
   const bp = b.proj || 0, cp = Math.max(0, c.proj || 0);
-  if (bp < cp + CM_BENCH_MIN_GAIN || bp < cp * CM_BENCH_MIN_RATIO) return false;
+  const ratio = CM_IDP.has(b.pos) || CM_IDP.has(c.pos) ? CM_BENCH_IDP_RATIO : CM_BENCH_MIN_RATIO;
+  if (bp < cp + CM_BENCH_MIN_GAIN || bp < cp * ratio) return false;
   if ((b.gp || 0) >= CM_PPG_MIN_GP && (c.gp || 0) >= CM_PPG_MIN_GP && b.ppg != null && c.ppg != null) {
     return b.ppg > c.ppg;
   }
@@ -154,6 +157,6 @@ function cmWorst(issues) {
   return w;
 }
 
-const cmApi = { CM_OUT, CM_BENCH_MIN_GAIN, CM_BENCH_MIN_RATIO, CM_PPG_MIN_GP,
+const cmApi = { CM_OUT, CM_BENCH_MIN_GAIN, CM_BENCH_MIN_RATIO, CM_BENCH_IDP_RATIO, CM_PPG_MIN_GP,
   cmIsOut, cmHurtInGame, cmProblems, cmFillPlan, cmBestFill, cmClearlyBetter, cmScanTeam, cmWorst };
 if (typeof module !== 'undefined' && module.exports) module.exports = cmApi;

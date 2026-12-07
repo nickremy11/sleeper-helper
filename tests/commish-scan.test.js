@@ -77,6 +77,13 @@ test('Chase on the bench behind a 3-point starter is flagged; a close call is no
   assert.deepStrictEqual(cmScanTeam(close), []);
 });
 
+test('IDP needs 2.5×, not 1.75×', () => {
+  const t = { slots: [slot('LB', ['LB'], P('LB1', 'LB', { proj: 8, ppg: 6 }))], bench: [P('LB2', 'LB', { proj: 16, ppg: 9 })] };
+  assert.deepStrictEqual(cmScanTeam(t), []);           // 2.0× — not enough for IDP
+  t.bench[0].proj = 20;
+  assert.strictEqual(cmScanTeam(t)[0].kind, 'bench');  // 2.5×
+});
+
 test('season PPG has to agree when both have played 2+ games', () => {
   const t = base();
   t.slots[3].cur = P('Hot', 'WR', { proj: 5, ppg: 18 });

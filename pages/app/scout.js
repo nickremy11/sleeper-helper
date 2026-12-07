@@ -618,7 +618,7 @@ async function scoutRun() {
       try {
         const users = await api('/league/' + res.lgId + '/users') || [];
         const byUser = {};
-        for (const u of users) byUser[u.user_id] = u.metadata?.team_name || u.display_name || 'Team';
+        for (const u of users) byUser[u.user_id] = shOwnerLabel(...shSleeperUserNames(u), 'Team');
         const owners = LS.leagueData[res.lgId]?.rosterOwners || {};
         const map = {};
         for (const [rid, oid] of Object.entries(owners)) map[rid] = byUser[oid] || ('Roster ' + rid);
