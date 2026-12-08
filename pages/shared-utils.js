@@ -726,8 +726,12 @@ async function crLoadLeagueOwnership({ apiBase, leagueId, espn, espnId, season, 
         for (const entry of (team.roster?.entries || [])) {
           const pl = entry.playerPoolEntry?.playerPoolEntry?.player || entry.playerPoolEntry?.player;
           if (!pl) continue;
+          // A D/ST ("Chargers D/ST") never matches by name — Sleeper's DEF
+          // player_id IS the team code, so map ESPN's proTeamId straight to it.
           const nm  = pl.fullName || `${pl.firstName || ''} ${pl.lastName || ''}`.trim();
-          const pid = byName?.[normName(nm)];
+          const pid = pl.defaultPositionId === 16
+            ? (ESPN_TEAM_MAP[pl.proTeamId] || null)
+            : byName?.[normName(nm)];
           if (!pid) continue;
           owned.add(String(pid));
           if (isMine) mine.add(String(pid));
