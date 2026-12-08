@@ -101,7 +101,8 @@ function sleeperMaxPf(roster) {
 //
 // rules = { tiebreak: 'pf' | 'h2h', format: 'top' | 'div' | 'pf' }
 //   tiebreak 'pf'  — equal records split on points for (the old, only behaviour)
-//   tiebreak 'h2h' — head-to-head wins among the tied teams first, then points for
+//   tiebreak 'h2h' — head-to-head wins among the tied teams first, then points for;
+//                    re-applied among whoever is left after each team is placed
 //   format 'top'   — the best N records
 //   format 'div'   — every division winner, then the best remaining records
 //                    (falls back to 'top' when the league has no divisions)
@@ -116,17 +117,23 @@ function recordOrder(ids, wins, pts, rules, h2h) {
   const byPf = (a, b) => (pts[b] || 0) - (pts[a] || 0);
   const sorted = ids.slice().sort((a, b) => ((wins[b] || 0) - (wins[a] || 0)) || byPf(a, b));
   if (rules?.tiebreak !== 'h2h' || !h2h) return sorted;
-  // Re-order each block of equal wins by H2H wins against the rest of the block.
+  // Each block of equal wins is ordered one team at a time, NFL-style: the team
+  // with the most H2H wins against the others still in the block (then PF) goes
+  // next, and the tiebreak RESTARTS among whoever is left. So once a 3-way tie's
+  // winner is placed, the other two are settled by their own meetings — a 1-1
+  // split between them goes to PF, whatever each did against the team placed.
   const out = [];
   for (let i = 0; i < sorted.length;) {
     let j = i + 1;
     while (j < sorted.length && (wins[sorted[j]] || 0) === (wins[sorted[i]] || 0)) j++;
-    const block = sorted.slice(i, j);
-    if (block.length > 1) {
-      const hw = {};
-      for (const a of block) hw[a] = block.reduce((s, b) => s + (a === b ? 0 : h2h(a, b)), 0);
-      block.sort((a, b) => (hw[b] - hw[a]) || byPf(a, b));
+    const rem = sorted.slice(i, j), block = [];
+    while (rem.length > 1) {
+      const hw = rem.map(a => rem.reduce((s, b) => s + (a === b ? 0 : h2h(a, b)), 0));
+      let best = 0;
+      for (let k = 1; k < rem.length; k++) if (hw[k] > hw[best] || (hw[k] === hw[best] && byPf(rem[k], rem[best]) < 0)) best = k;
+      block.push(rem.splice(best, 1)[0]);
     }
+    block.push(...rem);
     out.push(...block);
     i = j;
   }
