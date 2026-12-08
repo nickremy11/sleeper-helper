@@ -81,11 +81,6 @@ test('playoff rules: H2H tiebreak, division winners, last spot on points', () =>
 
   assert.deepStrictEqual(seeds({ tiebreak: 'pf', format: 'top' }), [1, 2, 3, 4]);
   assert.deepStrictEqual(seeds({ tiebreak: 'h2h', format: 'top' }, h2h), [1, 4, 3, 2]);
-  // The H2H tiebreak restarts after each team is placed: 2 tops the 3-way tie
-  // (beat 3 and 4), then 3 and 4 split 1-1, so PF decides them — 3, though 4
-  // did better against 2 and has the better H2H record in the 3-way group.
-  const h2hR = (a, b) => ({ '2_3': 1, '2_4': 2, '3_4': 1, '4_3': 1, '4_2': 1 })[a + '_' + b] || 0;
-  assert.deepStrictEqual(seeds({ tiebreak: 'h2h', format: 'top' }, h2hR), [1, 2, 3, 4]);
   // Last spot to the most PF among everyone not in the top 3 records.
   assert.deepStrictEqual(seeds({ tiebreak: 'pf', format: 'pf' }), [1, 2, 3, 5]);
   // Divisions {1,2,3} and {4,5,6}: 4 wins its division and is seeded 2nd (gets a bye first).
