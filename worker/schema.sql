@@ -71,6 +71,16 @@ CREATE TABLE IF NOT EXISTS commish_leagues (
   PRIMARY KEY (user_id, league_id)
 );
 
+-- Commish's Corner by-laws generator: the commissioner's answers for one league
+-- (sparse JSON — the page fills the rest from the league's settings).
+CREATE TABLE IF NOT EXISTS commish_bylaws (
+  user_id     TEXT    NOT NULL,
+  league_id   TEXT    NOT NULL,
+  answers     TEXT    NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  PRIMARY KEY (user_id, league_id)
+);
+
 -- ── ROI Tracker ──────────────────────────────────────────────────────────────
 -- A league is one row however many seasons it runs; its seasons are joined to
 -- it by roi_seasons.league_id. `id` is client-generated. `platform` is

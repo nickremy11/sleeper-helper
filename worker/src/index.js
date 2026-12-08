@@ -35,6 +35,8 @@
  *   POST /api/scoreboard/favorites → {favs: [leagueId]} replaces the whole set (auth required)
  *   GET  /api/commish/leagues     → {leagues: {leagueId: 0|1}} — Commish's Corner overrides (auth required)
  *   POST /api/commish/leagues     → same shape, replaces the whole set (auth required)
+ *   GET  /api/commish/bylaws?league= → {answers, updated_at} — by-laws generator answers (auth required)
+ *   POST /api/commish/bylaws      → {league, answers}, replaces that league's answers (auth required)
  *   GET  /api/roi                 → ROI Tracker ledger (leagues + seasons) for logged-in user
  *   POST /api/roi                 → upsert/delete ROI leagues + seasons
  *   GET  /api/eliteffl/picks            → all Elite FFL draft-history rows (public)
@@ -233,6 +235,10 @@ export default {
 
     if (url.pathname === '/api/commish/leagues') {
       return handleCommishLeagues(request, env);
+    }
+
+    if (url.pathname === '/api/commish/bylaws') {
+      return handleCommishBylaws(request, env, url);
     }
 
     if (url.pathname === '/api/roi') {
@@ -743,6 +749,53 @@ async function handleCommishLeagues(request, env) {
       ).bind(user.user_id, id, v)),
     ]);
     return json({ ok: true, leagues: Object.fromEntries(entries) });
+  }
+
+  return new Response('Method not allowed', { status: 405, headers: cors });
+}
+
+// ── Commish's Corner by-laws answers ─────────────────────────────────────────
+// One JSON blob per (user, league): only the answers the commissioner set; the
+// page fills every other one from the league's settings. The engine lives in
+// pages/commish-bylaws.js.
+const BYLAWS_MAX_BYTES = 64 * 1024;
+
+async function handleCommishBylaws(request, env, url) {
+  const cors = getCors(request);
+  const user = await getAuthUser(request, env);
+  if (!user) {
+    return new Response(JSON.stringify({ error: 'Not authenticated' }), { status: 401, headers: cors });
+  }
+  const json = (obj, status = 200) => new Response(JSON.stringify(obj), {
+    status, headers: { ...cors, 'Content-Type': 'application/json;charset=UTF-8', 'Cache-Control': 'no-store' },
+  });
+  const validId = id => typeof id === 'string' && id.length > 0 && id.length <= 64;
+
+  if (request.method === 'GET') {
+    const league = url.searchParams.get('league') || '';
+    if (!validId(league)) return json({ error: 'league required' }, 400);
+    const row = await env.DB.prepare(
+      'SELECT answers, updated_at FROM commish_bylaws WHERE user_id = ? AND league_id = ?'
+    ).bind(user.user_id, league).first();
+    let answers = null;
+    try { answers = row ? JSON.parse(row.answers) : null; } catch { answers = null; }
+    return json({ answers, updated_at: row?.updated_at || null });
+  }
+
+  if (request.method === 'POST') {
+    const raw = await request.text();
+    if (raw.length > BYLAWS_MAX_BYTES) return json({ error: 'Too large' }, 413);
+    let body;
+    try { body = JSON.parse(raw); } catch { return json({ error: 'Invalid JSON' }, 400); }
+    const { league, answers } = body || {};
+    if (!validId(league)) return json({ error: 'league required' }, 400);
+    if (!answers || typeof answers !== 'object' || Array.isArray(answers)) return json({ error: 'answers must be an object' }, 400);
+    const now = Date.now();
+    await env.DB.prepare(
+      `INSERT INTO commish_bylaws (user_id, league_id, answers, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id, league_id) DO UPDATE SET answers = excluded.answers, updated_at = excluded.updated_at`
+    ).bind(user.user_id, league, JSON.stringify(answers), now).run();
+    return json({ ok: true, updated_at: now });
   }
 
   return new Response('Method not allowed', { status: 405, headers: cors });
