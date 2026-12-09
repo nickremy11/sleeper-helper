@@ -313,6 +313,22 @@
     .az-tgt-oddsline {
       font-family: var(--font-body), serif; font-size: 0.73rem; color: var(--brown-light); margin-top: 3px;
     }
+    /* What It Takes — the final week, my team only (azWitHtml) */
+    .az-wit { background: var(--card); color: var(--card-text); border: 1px solid var(--edge); border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
+    .az-wit-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+    .az-wit-title { font-family: var(--font-display), sans-serif; font-size: 0.82rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--card-gold); }
+    .az-wit-meta { font-size: 0.78rem; color: var(--card-muted); }
+    .az-wit-goal { display: flex; gap: 10px; align-items: baseline; padding: 5px 0; border-top: 1px solid rgba(var(--tint), 0.08); font-size: 0.86rem; }
+    .az-wit-goal:first-of-type { border-top: 0; }
+    .az-wit-lbl { flex: 0 0 9.5em; font-weight: 700; }
+    .az-wit-goal ul { margin: 0; padding: 0; list-style: none; flex: 1; }
+    .az-wit-goal li { padding: 1px 0; }
+    .az-wit-goal em { color: var(--card-muted); }
+    .az-wit-more { color: var(--card-muted); font-style: italic; }
+    .az-wit-in { color: var(--c-green); font-weight: 700; }
+    .az-wit-out { color: var(--c-red); font-weight: 700; }
+    .az-wit-note { margin-top: 6px; font-size: 0.72rem; color: var(--card-muted); }
+    @media (max-width: 640px) { .az-wit-goal { flex-direction: column; gap: 2px; } .az-wit-lbl { flex: none; } }
     .az-tgt-empty {
       padding: 14px 13px; font-family: var(--font-body), serif; font-size: 0.88rem;
       color: var(--brown-light); font-style: italic;
@@ -398,6 +414,7 @@
   <script src="/shared-core.js?v=20261207"></script>
   <script src="/shared-utils.js?v=20261207"></script>
   <script src="/league-engine.js?v=20261208b"></script>
+  <script src="/league-scenarios.js?v=20261208c"></script>
   <script src="/shared-auth.js?v=20261124"></script>
   <script>
   'use strict';
@@ -957,6 +974,18 @@
       const banked = bankedWeeks == null ? scored : (scored && week <= bankedWeeks);
       if (!banked) futureWeeks.push(week);
     });
+    // One regular-season week left: keep what the What It Takes card needs
+    // (azRunScen). Top N, PF tiebreak — the same rules the odds here use.
+    window._azScenInp = null; window._azScen = null;
+    if (usesRecord && futureWeeks.length === 1) {
+      const byMid = {};
+      for (const m of matchupsByWeek[futureWeeks[0]] || []) {
+        if (m.matchup_id != null && m.roster_id != null) (byMid[m.matchup_id] = byMid[m.matchup_id] || []).push(m.roster_id);
+      }
+      const pairs = Object.values(byMid).filter(g => g.length === 2);
+      if (pairs.length) window._azScenInp = { week: futureWeeks[0], pairs, median: isMedian, playoffTeams,
+                                             byeSlots: bracketByeSlots(playoffTeams) || 0 };
+    }
     console.log('[Analyzer odds] week accounting', {
       lgId, regularSeasonWeeks, isMedian, bankedWeeks,
       playedWeeks: regularSeasonWeeks - futureWeeks.length, futureWeeks,
@@ -1419,7 +1448,7 @@
       Promise.all([
         azLoadIdentity(allRosters || []),
         azLoadPref(),
-      ]).then(() => { renderTradeTargetsBtn(); azPaintCt(); });
+      ]).then(() => { renderTradeTargetsBtn(); azPaintCt(); azRunScen(); });
     } else {
       azLoadPref().then(azPaintCt);
     }
@@ -1838,6 +1867,7 @@
 
     document.getElementById('content').innerHTML = `
       <div class="az-controls-row">${flagsHtml}</div>
+      ${azWitHtml()}
       <div class="az-table-wrap">
         ${headerHtml}
         <div class="az-cards">${cards}</div>
@@ -2199,6 +2229,56 @@
 
     targets.sort((a, b) => b.reasons.length - a.reasons.length);
     return { myTeam, myPref, needs, targets };
+  }
+
+  // ── What It Takes (final regular-season week, my team) ────────────────────────
+  // The Record Book Recap's scenarios (league-scenarios.js — one engine), for
+  // the signed-in user's team only: the 1 seed / a bye / a playoff spot, plus
+  // last place in Max PF while the sim gives it a real chance. Computed once
+  // after "my team" is known — a big median league can take a few seconds.
+  function azRunScen() {
+    const inp = window._azScenInp, teams = window._azTeams;
+    if (!inp || window._azMyRosterId == null || !teams || window._azScen != null
+        || typeof finalWeekScenarios !== 'function') return;
+    setTimeout(() => {
+      try {
+        window._azScen = finalWeekScenarios({
+          teams: teams.map(t => ({ rid: t.rosterId, w: t.wins || 0, t: t.ties || 0, pf: t.fpts || 0 })),
+          pairs: inp.pairs, median: inp.median, playoffTeams: inp.playoffTeams, byeSlots: inp.byeSlots,
+        }) || false;
+      } catch (e) { console.error('[What It Takes]', e); window._azScen = false; }
+      azRedraw();
+    }, 30);
+  }
+
+  function azWitGoals() {
+    const sc = window._azScen, rid = window._azMyRosterId, teams = window._azTeams || [];
+    if (!sc || rid == null || !sc.byRid[rid]) return null;
+    const name = r => { const t = teams.find(x => x.rosterId === r); return t ? shOwnerName(t.ownerName, t.teamName, 'Team ' + r) : String(r); };
+    const goals = scenLines(sc, rid, name, window._azScenInp.playoffTeams).filter(x => !x.out || x.goal === 'playoff');
+    const me = teams.find(t => t.rosterId === rid);
+    const last = typeof scenLastMaxPf === 'function'
+      ? scenLastMaxPf(teams.map(t => ({ rid: t.rosterId, maxPf: t.maxPf ?? t.fpts })), rid, name) : null;
+    if (last && (last.clinched || (!last.out && (me?.lastPlaceOdds ?? 0) >= 0.01))) goals.push(last);
+    return { goals, name, opp: sc.opp[rid], me };
+  }
+
+  function azWitHtml() {
+    const w = azWitGoals();
+    if (!w || !w.goals.length) return '';
+    const goal = x => x.clinched ? `<div class="az-wit-goal"><span class="az-wit-lbl">${esc(x.label)}</span><span class="az-wit-in">Clinched</span></div>`
+      : x.out ? `<div class="az-wit-goal"><span class="az-wit-lbl">${esc(x.label)}</span><span class="az-wit-out">Out of reach</span></div>`
+      : `<div class="az-wit-goal"><span class="az-wit-lbl">${esc(x.label)}</span><ul>${
+          x.lines.map((l, i) => `<li>${i ? '<em>or</em> ' : ''}${esc(l)}</li>`).join('')}${
+          x.more ? `<li class="az-wit-more">${x.lines.length ? '<em>or</em> other combinations' : 'Needs four or more results to go your way'}</li>` : ''}</ul></div>`;
+    const inp = window._azScenInp;
+    return `<div class="az-wit">
+      <div class="az-wit-head"><span class="az-wit-title">🧮 Week ${inp.week}: What It Takes</span>
+        <span class="az-wit-meta">${esc(w.name(window._azMyRosterId))}${w.opp != null ? ` · vs ${esc(w.name(w.opp))}` : ' · no game'}</span></div>
+      ${w.goals.map(goal).join('')}
+      <div class="az-wit-note">Each line is enough on its own. Every result of week ${inp.week}${inp.median ? ' and the median games' : ''} was played out
+        (top ${inp.playoffTeams} make it, ties broken on points for); where records end level, the line says the points margin that decides it.</div>
+    </div>`;
   }
 
   function renderTradeTargetsBtn() {
