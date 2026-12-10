@@ -843,6 +843,11 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 .roi-hint { font-family: var(--font-body), serif; font-style: italic; font-size: 0.88rem; color: var(--brown-light); margin-top: 10px; }
 .ls-table.roi-sum th { cursor: default; font-family: var(--font-head), serif; font-size: 0.85rem; font-weight: 700; letter-spacing: 0.06em; color: var(--gold-light); }
 .roi-sum td.r, .roi-sum th.r { text-align: right; }
+/* As wide as its numbers need, not the page */
+.roi-sum-wrap { overflow-x: auto; }
+.ls-table.roi-sum { width: auto; }
+.ls-table.roi-sum th, .ls-table.roi-sum td { padding-left: 12px; padding-right: 12px; white-space: nowrap; }
+.roi-sum .roi-run { border-left: 2px solid var(--gold); }
 .roi-sum tr.roi-all td { border-top: 2px solid var(--gold); font-weight: 600; color: var(--gold-light); }
 .roi-sum .roi-tag { font-size: 0.75rem; font-style: italic; color: var(--brown-light); margin-left: 6px; }
 .roi-panel { background: var(--card); border: 1px solid var(--brown-mid); padding: 14px 16px; margin-bottom: 14px; font-family: var(--font-body), serif; color: var(--brown-dark); }
@@ -992,7 +997,7 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 <script src="/app/waivers.js?v=20261206"></script>
 <script src="/app/lineups.js?v=20261209b"></script>
 <script src="/app/ranks-grid.js?v=20261129"></script>
-<script src="/app/roi.js?v=20261209c"></script>
+<script src="/app/roi.js?v=20261209d"></script>
 <script src="/app/guide.js?v=20261203"></script>
 <script src="/app/drafts.js?v=20261209"></script>
 <script src="/app/rostership.js?v=20261125"></script>

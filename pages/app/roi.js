@@ -427,23 +427,38 @@ function roiSummaryHtml(by) {
   for (const l of roiCounted()) for (const s of Object.values(by[l.id] || {})) (byYear[s.season] ||= []).push(s);
   const ys = Object.keys(byYear).map(Number).sort((a, b) => a - b);
   if (!ys.length) return '<p class="roi-hint">Nothing to total yet.</p>';
-  const row = (label, t, tag, cls = '') => `<tr class="${cls}">
+  const row = (label, t, tag, run, cls = '') => `<tr class="${cls}">
     <td>${label}${tag ? `<span class="roi-tag">${tag}</span>` : ''}</td>
     <td class="r">${t.n}</td><td class="r">${t.unpaid || ''}</td>
     <td class="r">${roiMoney(t.dues)}</td><td class="r">${roiMoney(t.won)}</td>
     <td class="r ${roiSignCls(t.net)}">${roiMoney(t.net, true)}</td><td class="r ${roiSignCls(t.net)}">${roiPct(t.net, t.dues)}</td>
+    ${runCells(run)}
     <td class="r">${t.titles || ''}</td></tr>`;
   const totals = Object.fromEntries(ys.map(y => [y, roiTally(byYear[y])]));
+  // Where I stood after each season, oldest first whatever the table is sorted by.
+  // Upcoming seasons get none, so dues paid ahead never drag a running figure down.
+  const running = {};
+  let runDues = 0, runNet = 0;
+  for (const y of ys) {
+    if (y > ROI.cur) continue;
+    runDues += totals[y].dues; runNet += totals[y].net;
+    running[y] = { net: runNet, dues: runDues };
+  }
+  const runCells = r => r
+    ? `<td class="r roi-run ${roiSignCls(r.net)}">${roiMoney(r.net, true)}</td><td class="r ${roiSignCls(r.net)}">${roiPct(r.net, r.dues)}</td>`
+    : '<td class="r roi-run"></td><td></td>';
   if (ROI.sumSort) {
     const { key, rev } = ROI.sumSort;
-    const val = y => key === 'season' ? y : key === 'roi' ? (totals[y].dues > 0 ? totals[y].net / totals[y].dues : null) : totals[y][key];
+    const pct = t => t?.dues > 0 ? t.net / t.dues : null;
+    const val = y => key === 'season' ? y : key === 'roi' ? pct(totals[y])
+      : key === 'runNet' ? running[y]?.net : key === 'runRoi' ? pct(running[y]) : totals[y][key];
     ys.sort((a, b) => roiCompare(val(a), val(b), false, rev) || a - b);
   }
-  const th = [['season', 'Season'], ['n', 'Leagues'], ['unpaid', 'Unpaid'], ['dues', 'Dues'], ['won', 'Winnings'], ['net', 'Profit'], ['roi', 'ROI'], ['titles', 'Titles']]
-    .map(([k, label], i) => `<th${i ? ' class="r"' : ''}>${roiSortBtn(label, k, ROI.sumSort, 'roiSetSumSort')}</th>`).join('');
-  return `<div style="overflow-x:auto;"><table class="ls-table roi-sum"><thead><tr>${th}</tr></thead><tbody>
-    ${ys.map(y => row(y, totals[y], y === ROI.cur ? 'in progress' : y > ROI.cur ? 'upcoming' : '')).join('')}
-    ${row('All time', roiTally(Object.values(byYear).flat()), '', 'roi-all')}
+  const th = [['season', 'Season'], ['n', 'Leagues'], ['unpaid', 'Unpaid'], ['dues', 'Dues'], ['won', 'Winnings'], ['net', 'Profit'], ['roi', 'ROI'], ['runNet', 'Running Profit'], ['runRoi', 'Running ROI'], ['titles', 'Titles']]
+    .map(([k, label], i) => `<th class="${i ? 'r' : ''}${k === 'runNet' ? ' roi-run' : ''}">${roiSortBtn(label, k, ROI.sumSort, 'roiSetSumSort')}</th>`).join('');
+  return `<div class="roi-sum-wrap"><table class="ls-table roi-sum"><thead><tr>${th}</tr></thead><tbody>
+    ${ys.map(y => row(y, totals[y], y === ROI.cur ? 'in progress' : y > ROI.cur ? 'upcoming' : '', running[y])).join('')}
+    ${row('All time', roiTally(Object.values(byYear).flat()), '', null, 'roi-all')}
   </tbody></table></div>`;
 }
 
