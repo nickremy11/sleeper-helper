@@ -517,6 +517,32 @@ function scenLastMaxPf(teams, rid, name, label = "Last in Max PF", what = "best 
   return goal;
 }
 
+// Where everyone lands if the final week ends with these scores. `inp` is
+// finalWeekScenarios' input (teams carry w/t/pf, plus maxPf where there is one);
+// `pts` = {rid: this week's points}. Median: the top half of `pts` take a win.
+// A tie splits the game. → {seeds: [rid], seedOf: {rid: 1-based}, wins, pf, lastMaxPf: rid}
+function scenStanding(inp, pts) {
+  const { teams, pairs, median, playoffTeams } = inp;
+  const rules = inp.rules || SCEN_RULES_DEFAULT;
+  if (!teams?.length || typeof playoffSeeds !== "function") return null;
+  const ids = teams.map(t => t.rid);
+  const p = r => +pts?.[r] || 0;
+  const wins = {}, pf = {}, mx = {};
+  for (const t of teams) { wins[t.rid] = t.w + (t.t || 0) / 2; pf[t.rid] = (t.pf || 0) + p(t.rid); mx[t.rid] = (t.maxPf ?? t.pf ?? 0) + p(t.rid); }
+  for (const [a, b] of pairs || []) {
+    if (!(a in wins) || !(b in wins)) continue;
+    if (p(a) > p(b)) wins[a]++; else if (p(b) > p(a)) wins[b]++; else { wins[a] += 0.5; wins[b] += 0.5; }
+  }
+  if (median) {
+    const half = Math.floor(ids.length / 2);
+    [...ids].sort((a, b) => p(b) - p(a)).slice(0, half).forEach(r => { wins[r]++; });
+  }
+  const { seeds } = playoffSeeds(ids, wins, pf, playoffTeams, rules, inp.h2h || null, inp.divisions || null);
+  const seedOf = Object.fromEntries(seeds.map((r, i) => [r, i + 1]));
+  const lastMaxPf = ids.reduce((lo, r) => (lo == null || mx[r] < mx[lo] ? r : lo), null);
+  return { seeds, seedOf, wins, pf, lastMaxPf };
+}
+
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { finalWeekScenarios, scenLines, scenLitText, scenPfText, scenLastMaxPf, SCEN_RULES_DEFAULT };
+  module.exports = { finalWeekScenarios, scenLines, scenLitText, scenPfText, scenLastMaxPf, scenStanding, SCEN_RULES_DEFAULT };
 }
