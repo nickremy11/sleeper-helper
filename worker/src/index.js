@@ -37,6 +37,8 @@
  *   POST /api/commish/leagues     → same shape, replaces the whole set (auth required)
  *   GET  /api/commish/bylaws?league= → {answers, updated_at} — by-laws generator answers (auth required)
  *   POST /api/commish/bylaws      → {league, answers}, replaces that league's answers (auth required)
+ *   GET  /api/commish/dues?league=   → {data, updated_at} — dues ledger (auth required)
+ *   POST /api/commish/dues        → {league, data}, replaces that league's ledger (auth required)
  *   GET  /api/roi                 → ROI Tracker ledger (leagues + seasons) for logged-in user
  *   POST /api/roi                 → upsert/delete ROI leagues + seasons
  *   GET  /api/eliteffl/picks            → all Elite FFL draft-history rows (public)
@@ -239,6 +241,10 @@ export default {
 
     if (url.pathname === '/api/commish/bylaws') {
       return handleCommishBylaws(request, env, url);
+    }
+
+    if (url.pathname === '/api/commish/dues') {
+      return handleCommishDues(request, env, url);
     }
 
     if (url.pathname === '/api/roi') {
@@ -795,6 +801,52 @@ async function handleCommishBylaws(request, env, url) {
       `INSERT INTO commish_bylaws (user_id, league_id, answers, updated_at) VALUES (?, ?, ?, ?)
        ON CONFLICT(user_id, league_id) DO UPDATE SET answers = excluded.answers, updated_at = excluded.updated_at`
     ).bind(user.user_id, league, JSON.stringify(answers), now).run();
+    return json({ ok: true, updated_at: now });
+  }
+
+  return new Response('Method not allowed', { status: 405, headers: cors });
+}
+
+// ── Commish's Corner dues ledger ─────────────────────────────────────────────
+// Same shape of route as the by-laws: one JSON blob per (user, league), private
+// to the commissioner. The engine lives in pages/commish-dues.js.
+const DUES_MAX_BYTES = 128 * 1024;
+
+async function handleCommishDues(request, env, url) {
+  const cors = getCors(request);
+  const user = await getAuthUser(request, env);
+  if (!user) {
+    return new Response(JSON.stringify({ error: 'Not authenticated' }), { status: 401, headers: cors });
+  }
+  const json = (obj, status = 200) => new Response(JSON.stringify(obj), {
+    status, headers: { ...cors, 'Content-Type': 'application/json;charset=UTF-8', 'Cache-Control': 'no-store' },
+  });
+  const validId = id => typeof id === 'string' && id.length > 0 && id.length <= 64;
+
+  if (request.method === 'GET') {
+    const league = url.searchParams.get('league') || '';
+    if (!validId(league)) return json({ error: 'league required' }, 400);
+    const row = await env.DB.prepare(
+      'SELECT data, updated_at FROM commish_dues WHERE user_id = ? AND league_id = ?'
+    ).bind(user.user_id, league).first();
+    // A row that won't parse is an error, not "no ledger": the page would
+    // otherwise start a fresh one over the top of it.
+    return json({ data: row ? JSON.parse(row.data) : null, updated_at: row?.updated_at || null });
+  }
+
+  if (request.method === 'POST') {
+    const raw = await request.text();
+    if (raw.length > DUES_MAX_BYTES) return json({ error: 'Too large' }, 413);
+    let body;
+    try { body = JSON.parse(raw); } catch { return json({ error: 'Invalid JSON' }, 400); }
+    const { league, data } = body || {};
+    if (!validId(league)) return json({ error: 'league required' }, 400);
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return json({ error: 'data must be an object' }, 400);
+    const now = Date.now();
+    await env.DB.prepare(
+      `INSERT INTO commish_dues (user_id, league_id, data, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id, league_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`
+    ).bind(user.user_id, league, JSON.stringify(data), now).run();
     return json({ ok: true, updated_at: now });
   }
 

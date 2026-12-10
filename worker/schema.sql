@@ -81,6 +81,17 @@ CREATE TABLE IF NOT EXISTS commish_bylaws (
   PRIMARY KEY (user_id, league_id)
 );
 
+-- Commish's Corner dues ledger: one JSON blob per league (which season tracking
+-- started, the two rule settings, who is marked paid, every traded-away pick
+-- seen). Engine: pages/commish-dues.js.
+CREATE TABLE IF NOT EXISTS commish_dues (
+  user_id     TEXT    NOT NULL,
+  league_id   TEXT    NOT NULL,
+  data        TEXT    NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  PRIMARY KEY (user_id, league_id)
+);
+
 -- ── ROI Tracker ──────────────────────────────────────────────────────────────
 -- A league is one row however many seasons it runs; its seasons are joined to
 -- it by roi_seasons.league_id. `id` is client-generated. `platform` is
