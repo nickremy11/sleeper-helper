@@ -414,7 +414,7 @@
   <script src="/shared-core.js?v=20261207"></script>
   <script src="/shared-utils.js?v=20261207"></script>
   <script src="/league-engine.js?v=20261208b"></script>
-  <script src="/league-scenarios.js?v=20261208c"></script>
+  <script src="/league-scenarios.js?v=20261209"></script>
   <script src="/shared-auth.js?v=20261124"></script>
   <script>
   'use strict';
@@ -1250,6 +1250,7 @@
         draft: 0, playerList, pickList: [], standing: 0,
         playoffChances: { label: '—', cls: 'az-chances-nervy' },
         _sleeperPids: sleeperPids,
+        _espnOwners: [team.primaryOwner, ...(team.owners || [])].filter(Boolean),
       };
     });
 
@@ -1278,6 +1279,16 @@
         const played = schedule.some(m => m.matchupPeriodId === w &&
           ((m.home?.totalPoints ?? 0) > 0 || (m.away?.totalPoints ?? 0) > 0));
         if (!played) futureWeeks.push(w);
+      }
+      // One regular-season week left: the What It Takes card (azRunScen). ESPN
+      // has no median games, and no Max PF, so last place is on points for.
+      window._azScenInp = null; window._azScen = null;
+      if (futureWeeks.length === 1) {
+        const pairs = schedule.filter(m => m.matchupPeriodId === futureWeeks[0] && m.home && m.away)
+          .map(m => [m.home.teamId, m.away.teamId]);
+        const poTeams = espnRes?.settings?.scheduleSettings?.playoffTeamCount ?? playoffTeams;
+        if (pairs.length) window._azScenInp = { week: futureWeeks[0], pairs, median: false, playoffTeams: poTeams,
+                                               byeSlots: bracketByeSlots(poTeams) || 0, pfOnly: true };
       }
 
       // All-play, from the same schedule pull (home/away totalPoints per week)
@@ -1450,7 +1461,7 @@
         azLoadPref(),
       ]).then(() => { renderTradeTargetsBtn(); azPaintCt(); azRunScen(); });
     } else {
-      azLoadPref().then(azPaintCt);
+      Promise.all([azLoadEspnIdentity(teams), azLoadPref()]).then(() => { azPaintCt(); azRunScen(); });
     }
 
     window._azRanks = computeRanks(teams);
@@ -1538,6 +1549,17 @@
       const su = await fetch(`${API}/sleeper/user/${encodeURIComponent(user.sleeper_username)}`).then(r => r.json());
       const mine = allRosters.find(r => r.owner_id === su.user_id);
       window._azMyRosterId = mine?.roster_id ?? null;
+    } catch {}
+  }
+
+  // ESPN: my team is the one whose owner is the SWID saved in the profile.
+  async function azLoadEspnIdentity(teams) {
+    try {
+      const s = await fetch(`${API}/espn/settings`, { credentials: 'include' }).then(r => r.ok ? r.json() : null);
+      const swid = String(s?.swid || '').toUpperCase();
+      if (!swid) return;
+      const mine = teams.find(t => (t._espnOwners || []).some(o => String(o).toUpperCase() === swid));
+      window._azMyRosterId = mine?.rosterId ?? null;
     } catch {}
   }
 
@@ -2258,7 +2280,8 @@
     const goals = scenLines(sc, rid, name, window._azScenInp.playoffTeams).filter(x => !x.out || x.goal === 'playoff');
     const me = teams.find(t => t.rosterId === rid);
     const last = typeof scenLastMaxPf === 'function'
-      ? scenLastMaxPf(teams.map(t => ({ rid: t.rosterId, maxPf: t.maxPf ?? t.fpts })), rid, name) : null;
+      ? scenLastMaxPf(teams.map(t => ({ rid: t.rosterId, maxPf: t.maxPf ?? t.fpts })), rid, name,
+          ...(window._azScenInp.pfOnly ? ['Last in points for', 'score'] : [])) : null;
     if (last && (last.clinched || (!last.out && (me?.lastPlaceOdds ?? 0) >= 0.01))) goals.push(last);
     return { goals, name, opp: sc.opp[rid], me };
   }

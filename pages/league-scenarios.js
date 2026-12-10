@@ -489,8 +489,9 @@ function scenLines(sc, rid, name, playoffTeams) {
 // lineup — so the only question is margins: X stays below rival Y unless X's
 // best lineup this week tops Y's by more than the gap between them. A gap of
 // SCEN_REACH or more counts as settled, like the PF lines above.
+// ESPN has no Max PF: pass points for as maxPf, label "Last in points for", what "score".
 // teams: [{rid, maxPf}]. Returns a scenLines()-shaped goal, or null with no rivals.
-function scenLastMaxPf(teams, rid, name, label = "Last in Max PF") {
+function scenLastMaxPf(teams, rid, name, label = "Last in Max PF", what = "best lineup") {
   const me = teams.find(t => t.rid === rid);
   if (!me || teams.length < 2) return null;
   const mx = me.maxPf ?? 0;
@@ -508,8 +509,8 @@ function scenLastMaxPf(teams, rid, name, label = "Last in Max PF") {
   above.sort((a, b) => a.gap - b.gap);          // closest above me first
   const me$ = `${name(rid)}'s`;
   const ifs = below.map((x, i) => i ? `${name(x.t.rid)}'s by ${scenPts(-x.gap)}+`
-    : `${name(x.t.rid)}'s best lineup tops ${me$} by ${scenPts(-x.gap)}+`);
-  const unl = above.map((x, i) => `${i ? "" : `${me$} best lineup tops `}${name(x.t.rid)}'s by ${scenPts(x.gap)}+`);
+    : `${name(x.t.rid)}'s ${what} tops ${me$} by ${scenPts(-x.gap)}+`);
+  const unl = above.map((x, i) => `${i ? "" : `${me$} ${what} tops `}${name(x.t.rid)}'s by ${scenPts(x.gap)}+`);
   const line = [ifs.length ? `if ${ifs.length > 1 ? ifs.slice(0, -1).join(", ") + " and " + ifs.at(-1) : ifs[0]}` : "",
                 unl.length ? `unless ${unl.join(" or ")}` : ""].filter(Boolean).join(", ");
   goal.lines = [below.length ? line.replace(/^if /, "") : `any result, ${line}`];
