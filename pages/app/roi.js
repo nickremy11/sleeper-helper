@@ -21,7 +21,9 @@ const ROI = {
   syncedSleeper: false,  // a sync that ran before loadUser() set S.userId must run again
   status:        '',
   statusErr:     false,
-  sort:          'buyin',  // 'buyin' | 'name' | 'net'
+  // key: 'name' | 'buyin' | 't:{dues|won|net|roi}' (all time) | 'y:{year}:{dues|winnings|finish}'
+  sort:          { key: 'buyin', rev: false },
+  sumSort:       null,   // By Season table; null = oldest year first
   showHidden:    false,
   hideLeft:      localStorage.getItem('roi_hide_left') === '1',
   editId:        null,   // league open in the edit panel
@@ -317,15 +319,40 @@ function roiShownLeagues(by) {
   const ls     = roiSorted(by, Object.values(ROI.leagues).filter(l => (ROI.showHidden || !l.hidden) && !(ROI.hideLeft && l.left_league)));
   return [...ls.filter(l => !l.left_league), ...ls.filter(l => l.left_league)];
 }
-function roiSorted(by, ls) {
-  const name = (a, b) => a.name.localeCompare(b.name);
-  if (ROI.sort === 'name') return ls.sort(name);
-  if (ROI.sort === 'net') {
-    const net = {};
-    for (const l of ls) net[l.id] = roiTally(Object.values(by[l.id] || {})).net;
-    return ls.sort((a, b) => net[b.id] - net[a.id] || name(a, b));
+// A column's first click sorts its natural way (names A→Z, best finish first,
+// biggest money first); a second click reverses. Blank cells always sink.
+function roiSortValue(by, l, key) {
+  if (key === 'name')  return l.name;
+  if (key === 'buyin') return l.buy_in;
+  const [kind, a, b] = key.split(':');
+  if (kind === 'y') {
+    const s = by[l.id]?.[a];
+    return !s ? null : b === 'finish' ? roiFinish(s) : s[b];
   }
-  return ls.sort((a, b) => (b.buy_in ?? -1) - (a.buy_in ?? -1) || name(a, b));
+  const t = roiTally(Object.values(by[l.id] || {}));
+  return a === 'roi' ? (t.dues > 0 ? t.net / t.dues : null) : t[a];
+}
+function roiCompare(a, b, ascFirst, rev) {
+  if (a == null || b == null) return (a == null) - (b == null);
+  const d = typeof a === 'string' ? a.localeCompare(b) : a - b;
+  return (ascFirst !== rev ? 1 : -1) * d;
+}
+function roiSorted(by, ls) {
+  const { key, rev } = ROI.sort;
+  const ascFirst = key === 'name' || key.endsWith(':finish');
+  const v = new Map(ls.map(l => [l, roiSortValue(by, l, key)]));
+  return ls.sort((a, b) => roiCompare(v.get(a), v.get(b), ascFirst, rev) || a.name.localeCompare(b.name));
+}
+function roiSortBtn(label, key, sort, fn) {
+  const ascFirst = key === 'name' || key.endsWith(':finish');
+  const on = sort?.key === key;
+  return `<button class="roi-sort" onclick="${fn}('${key}')" title="Sort by this column">${label}${on ? `<span>${ascFirst !== sort.rev ? '▲' : '▼'}</span>` : ''}</button>`;
+}
+function roiNextSort(sort, key) { return { key, rev: sort?.key === key && !sort.rev }; }
+function roiSetSort(key)    { ROI.sort = roiNextSort(ROI.sort, key); roiDraw(); }
+function roiSetSumSort(key) {
+  ROI.sumSort = roiNextSort(ROI.sumSort, key);
+  document.getElementById('roi-sum').innerHTML = roiSummaryHtml(roiIndex());
 }
 
 // Value, placeholder, colour and tooltip for one cell — shared by the first
@@ -406,10 +433,16 @@ function roiSummaryHtml(by) {
     <td class="r">${roiMoney(t.dues)}</td><td class="r">${roiMoney(t.won)}</td>
     <td class="r ${roiSignCls(t.net)}">${roiMoney(t.net, true)}</td><td class="r ${roiSignCls(t.net)}">${roiPct(t.net, t.dues)}</td>
     <td class="r">${t.titles || ''}</td></tr>`;
-  return `<div style="overflow-x:auto;"><table class="ls-table roi-sum"><thead><tr>
-      <th>Season</th><th class="r">Leagues</th><th class="r">Unpaid</th><th class="r">Dues</th><th class="r">Winnings</th><th class="r">Profit</th><th class="r">ROI</th><th class="r">Titles</th>
-    </tr></thead><tbody>
-    ${ys.map(y => row(y, roiTally(byYear[y]), y === ROI.cur ? 'in progress' : y > ROI.cur ? 'upcoming' : '')).join('')}
+  const totals = Object.fromEntries(ys.map(y => [y, roiTally(byYear[y])]));
+  if (ROI.sumSort) {
+    const { key, rev } = ROI.sumSort;
+    const val = y => key === 'season' ? y : key === 'roi' ? (totals[y].dues > 0 ? totals[y].net / totals[y].dues : null) : totals[y][key];
+    ys.sort((a, b) => roiCompare(val(a), val(b), false, rev) || a - b);
+  }
+  const th = [['season', 'Season'], ['n', 'Leagues'], ['unpaid', 'Unpaid'], ['dues', 'Dues'], ['won', 'Winnings'], ['net', 'Profit'], ['roi', 'ROI'], ['titles', 'Titles']]
+    .map(([k, label], i) => `<th${i ? ' class="r"' : ''}>${roiSortBtn(label, k, ROI.sumSort, 'roiSetSumSort')}</th>`).join('');
+  return `<div style="overflow-x:auto;"><table class="ls-table roi-sum"><thead><tr>${th}</tr></thead><tbody>
+    ${ys.map(y => row(y, totals[y], y === ROI.cur ? 'in progress' : y > ROI.cur ? 'upcoming' : '')).join('')}
     ${row('All time', roiTally(Object.values(byYear).flat()), '', 'roi-all')}
   </tbody></table></div>`;
 }
@@ -423,15 +456,14 @@ function roiDraw() {
   const years   = roiYears(by, [...rows, ...roiCounted()]);
   const leftN   = Object.values(ROI.leagues).filter(l => l.left_league && (ROI.showHidden || !l.hidden)).length;
   const hiddenN = Object.values(ROI.leagues).filter(l => l.hidden).length;
-  const pill    = (k, label) => `<button class="roi-pill${ROI.sort === k ? ' on' : ''}" onclick="roiSetSort('${k}')">${label}</button>`;
+  const sb      = (label, key) => roiSortBtn(label, key, ROI.sort, 'roiSetSort');
   const head1 = years.map(y => `<th colspan="3" class="roi-ys${y === ROI.cur ? ' roi-now' : ''}">${y}${y === ROI.cur ? ' · now' : ''}</th>`).join('');
-  const head2 = years.map(() => '<th class="roi-c roi-ys">Dues</th><th class="roi-c">Won</th><th class="roi-cf">Fin</th>').join('');
+  const head2 = years.map(y => `<th class="roi-c roi-ys">${sb('Dues', `y:${y}:dues`)}</th><th class="roi-c">${sb('Won', `y:${y}:winnings`)}</th><th class="roi-cf">${sb('Fin', `y:${y}:finish`)}</th>`).join('');
   const busy  = ROI.syncing ? ' disabled title="Waiting for the league sync to finish"' : '';
 
   setC(`<div class="section-head"><h2>ROI Tracker</h2><div class="section-head-line"></div></div>
     ${roiEditHtml()}${roiImportHtml()}
     <div class="roi-bar">
-      ${pill('buyin', 'Buy-in')}${pill('name', 'Name')}${pill('net', 'Net')}
       <span class="roi-sp"></span>
       ${leftN ? `<button class="roi-pill${ROI.hideLeft ? ' on' : ''}" onclick="roiToggleHideLeft()">Hide left (${leftN})</button>` : ''}
       ${hiddenN ? `<button class="roi-pill${ROI.showHidden ? ' on' : ''}" onclick="roiToggleHidden()">Show hidden (${hiddenN})</button>` : ''}
@@ -442,8 +474,8 @@ function roiDraw() {
     <div class="roi-status${ROI.statusErr ? ' err' : ''}" id="roi-status">${esc(ROI.status)}</div>
     ${rows.length || leftN ? `<div class="roi-wrap" id="roi-wrap"><table class="roi-table">
       <thead>
-        <tr class="roi-yr"><th rowspan="2" class="roi-name">League</th><th rowspan="2" class="roi-buy">Buy-in</th>${head1}<th colspan="4" class="roi-tot roi-tall">All time</th></tr>
-        <tr>${head2}<th class="roi-tot roi-t1">Dues</th><th class="roi-tot roi-t2">Won</th><th class="roi-tot roi-t3">Net</th><th class="roi-tot roi-t4">ROI</th></tr>
+        <tr class="roi-yr"><th rowspan="2" class="roi-name">${sb('League', 'name')}</th><th rowspan="2" class="roi-buy">${sb('Buy-in', 'buyin')}</th>${head1}<th colspan="4" class="roi-tot roi-tall">All time</th></tr>
+        <tr>${head2}<th class="roi-tot roi-t1">${sb('Dues', 't:dues')}</th><th class="roi-tot roi-t2">${sb('Won', 't:won')}</th><th class="roi-tot roi-t3">${sb('Net', 't:net')}</th><th class="roi-tot roi-t4">${sb('ROI', 't:roi')}</th></tr>
       </thead>
       <tbody>${rows.map((l, i) => roiRowHtml(l, by[l.id] || {}, years, l.left_league && !rows[i - 1]?.left_league)).join('')}</tbody>
       <tfoot id="roi-foot">${roiFootHtml(by, years)}</tfoot>
@@ -458,6 +490,11 @@ function roiDraw() {
   if (!wrap) return;
   // The box is as tall as the screen under the sticky menu, so its header stays in view
   wrap.style.setProperty('--roi-top', (document.querySelector('.tab-bar')?.offsetHeight || 60) + 'px');
+  // The name column fits its longest name; Buy-in sticks just past it
+  const nameTh = wrap.querySelector('thead .roi-name');
+  const setW = () => wrap.style.setProperty('--roi-name-w', (Math.floor(nameTh.getBoundingClientRect().width) - 1) + 'px'   /* 1px overlap: no sliver */);
+  setW();
+  new ResizeObserver(setW).observe(nameTh);   // web fonts can land after the first paint
   wrap.scrollLeft = prevScroll ?? wrap.scrollWidth;   // first view lands on the latest seasons
   wrap.scrollTop  = prevTop;
 }
@@ -492,7 +529,6 @@ function roiEdit(el) {
   const a = roiCellAttrs(l, s, f);
   el.value = a.value; el.placeholder = a.ph; el.className = a.cls; el.title = a.title;
 }
-function roiSetSort(k) { ROI.sort = k; roiDraw(); }
 function roiToggleHidden() { ROI.showHidden = !ROI.showHidden; roiDraw(); }
 function roiAddSeason(lid, yr) {
   const s = roiEnsureSeason(lid, yr);

@@ -809,8 +809,8 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 .roi-table tr:hover .roi-add { visibility: visible; }
 .roi-add:hover { color: var(--gold-light); border-color: var(--gold); }
 /* sticky edges: name + buy-in on the left, the all-time block on the right */
-.roi-name { position: sticky; left: 0; z-index: 2; width: 210px; min-width: 210px; max-width: 210px; text-align: left !important; padding: 5px 10px !important; }
-.roi-buy  { position: sticky; left: 210px; z-index: 2; width: 66px; min-width: 66px; text-align: right; padding: 5px 8px !important; border-right: 2px solid var(--gold); color: var(--brown-light) !important; }
+.roi-name { position: sticky; left: 0; z-index: 2; min-width: 240px; text-align: left !important; padding: 5px 10px !important; }
+.roi-buy  { position: sticky; left: var(--roi-name-w, 240px); z-index: 2; width: 66px; min-width: 66px; text-align: right; padding: 5px 8px !important; border-right: 2px solid var(--gold); color: var(--brown-light) !important; }
 .roi-tot  { position: sticky; z-index: 2; width: 78px; min-width: 78px; text-align: right; padding: 5px 8px !important; background: var(--card-hover) !important; }
 .roi-table thead .roi-name, .roi-table thead .roi-buy, .roi-table thead .roi-tot { z-index: 3; background: var(--ink-bg) !important; }
 .roi-t1 { right: 234px; border-left: 2px solid var(--gold); }
@@ -819,7 +819,10 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 .roi-t4 { right: 0; }
 .roi-tall { right: 0; width: 312px; border-left: 2px solid var(--gold); text-align: center !important; }
 .roi-nm { display: flex; align-items: center; gap: 6px; }
-.roi-nm-t { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.roi-nm-t { font-weight: 600; }
+.roi-sort { background: none; border: none; padding: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; cursor: pointer; }
+.roi-sort:hover { text-decoration: underline; }
+.roi-sort span { font-size: 0.65em; margin-left: 3px; }
 .roi-ed { visibility: hidden; background: none; border: none; color: var(--brown-light); cursor: pointer; font-size: 0.8rem; padding: 0 2px; }
 .roi-table tr:hover .roi-ed { visibility: visible; }
 .roi-ed:hover { color: var(--gold-light); }
@@ -857,7 +860,7 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 .roi-imp-table td { padding: 4px 6px; border-bottom: 1px dashed rgba(var(--tint),0.25); }
 .roi-imp-table select { max-width: 280px; }
 @media (max-width: 760px) {
-  .roi-name { width: 140px; min-width: 140px; max-width: 140px; }
+  .roi-name { width: 150px; min-width: 150px; max-width: 150px; white-space: normal !important; overflow-wrap: anywhere; }
   .roi-buy { position: static; }
   .roi-tot, .roi-tall { position: static; }
 }
@@ -989,7 +992,7 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 <script src="/app/waivers.js?v=20261206"></script>
 <script src="/app/lineups.js?v=20261209b"></script>
 <script src="/app/ranks-grid.js?v=20261129"></script>
-<script src="/app/roi.js?v=20261209b"></script>
+<script src="/app/roi.js?v=20261209c"></script>
 <script src="/app/guide.js?v=20261203"></script>
 <script src="/app/drafts.js?v=20261209"></script>
 <script src="/app/rostership.js?v=20261125"></script>
