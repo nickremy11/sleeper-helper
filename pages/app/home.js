@@ -1,5 +1,5 @@
 // Home. Before your leagues load it's the welcome page; once they're in, it's
-// "This Week": three cards, each linking to the tool that does the work.
+// "This Week": a card per tool, each linking to the tool that does the work.
 //
 // Every card reuses the tool's own loader and cache, so opening Home warms the
 // tab you go to next instead of costing an extra fetch:
@@ -9,6 +9,7 @@
 //   Scoreboard — the Scoreboard's own reads and maths (league-matchups.js,
 //                matchup-tracker.js): projected record for the leagues I'm
 //                contending in, then the favourites starred on /scoreboard
+//   Live Drafts — draftsLoad (drafts.js), NFL draft to Week 1 only
 
 // league-matchups.js (shared with the Scoreboard) reads a global API, and its
 // lmSide() names players with mnmName — both defined per page.
@@ -25,17 +26,20 @@ function renderHome() {
   const st = S.nflState || {};
   const regular = st.season_type === 'regular';
   const week = regular ? luWeekFor(st) : null;
+  const drafting = draftSeasonNow(st);
   setC(`<div class="dash">
     <div class="section-head"><h2>This Week${week ? ' — Week ' + week : ''}</h2><div class="section-head-line"></div></div>
     <div class="dash-grid">
       <section class="dash-card" id="dash-lineups" aria-live="polite">${dashHead('Lineups', 'lineups')}${loading('Checking lineups')}</section>
       <section class="dash-card" id="dash-trades"  aria-live="polite">${dashHead('Open Trades', 'trades')}${loading('Scanning trades')}</section>
+      ${drafting ? `<section class="dash-card" id="dash-drafts" aria-live="polite">${dashHead('Live Drafts', 'drafts')}${loading('Checking drafts')}</section>` : ''}
       <section class="dash-card dash-wide" id="dash-scoreboard" aria-live="polite">${dashHead('Scoreboard', 'scoreboard', '/scoreboard')}${loading('Reading this week’s matchups')}</section>
     </div>
     <p class="dash-foot">Looking for something else? <a href="/?tab=guide" data-tab="guide">Every tool, one line each, in the Guide →</a></p>
   </div>`);
   dashLineups(regular);
   dashTrades(regular);
+  if (drafting) dashDrafts();
   dashScoreboard(regular);
 }
 
@@ -82,6 +86,35 @@ async function dashLineups(regular) {
       ? dashLine(`🪓 Chopped from ${LU.chopped.map(c => esc(c.leagueName)).join(', ')} — not counted`, 'dim') : '';
     fill(stat + (list.length ? list.join('') + more : dashLine('Every lineup is set. ✓', 'good')) + chopped);
   } catch (e) { fill(dashLine('Couldn’t load lineups: ' + esc(e.message), 'bad')); }
+}
+
+// Every draft running now, soonest up first.
+async function dashDrafts() {
+  const fill = body => dashFill('dash-drafts', 'Live Drafts', 'drafts', body);
+  try {
+    const { drafts, failed } = await draftsLoad();
+    const n = draftCounts(drafts);
+    const stat = `<div class="dash-stats">
+      <div><b>${n.live}</b><span>ongoing</span></div>
+      <div><b class="${n.soon ? 'warn' : ''}">${n.soon}</b><span>up within ${DRAFT_SOON} picks</span></div>
+      <div><b class="${n.now ? 'bad' : ''}">${n.now}</b><span>you’re up now</span></div>
+    </div>`;
+    const list = drafts.slice(0, 8).map(d => {
+      const url = draftRoomUrl(d);
+      const name = url ? `<a class="dash-lg" href="${esc(url)}" target="_blank" rel="noopener">${esc(d.lgName)}</a>`
+                       : `<span class="dash-lg">${esc(d.lgName)}</span>`;
+      const [cls, label] = d.until === 0 ? ['bad', 'On the clock']
+        : d.until > 0 ? [d.until <= DRAFT_SOON ? 'warn' : 'ok', `${d.until} pick${d.until === 1 ? '' : 's'} away`]
+        : d.until === -1 ? ['ok', 'No picks left']
+        : ['ok', d.type === 'auction' ? 'Auction' : 'Order unknown'];
+      const sub = [d.type !== 'auction' && draftPickLabel(d) ? 'now at ' + draftPickLabel(d) : '', d.status === 'paused' ? 'paused' : '']
+        .filter(Boolean).join(' · ');
+      return dashLine(`${name}<span class="dash-badge ${cls}">${label}</span>${sub ? `<span class="dash-sub">${sub}</span>` : ''}`);
+    }).join('');
+    const more = drafts.length > 8 ? dashLine(`+ ${drafts.length - 8} more in <a href="/?tab=drafts" data-tab="drafts">Live Drafts</a>`, 'dim') : '';
+    const missed = failed ? dashLine(`Couldn’t read ${failed} league${failed === 1 ? '' : 's'}.`, 'dim') : '';
+    fill(stat + (list || dashLine('No live drafts right now.', 'dim')) + more + missed);
+  } catch (e) { fill(dashLine('Couldn’t check drafts: ' + esc(e.message), 'bad')); }
 }
 
 // Offers TO me in full (what I'd get, what I'd give, who from, when it lapses),

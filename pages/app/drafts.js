@@ -1,5 +1,145 @@
 // Draft Queue and Draft Tracker tabs
 
+// ── Live drafts ───────────────────────────────────────────────────────────────
+// One read of every draft running now, shared by the Live Drafts tab and the
+// Home card, soonest-up first.
+const DRAFTS = { key: '', at: 0, promise: null };
+const DRAFTS_TTL = 60 * 1000;
+const DRAFT_SOON = 5;   // "up within 5 picks"
+
+// NFL draft (late April) through Week 1 of the season it feeds. Sleeper calls
+// the months before September 'off' or 'pre'.
+function draftSeasonNow(st, now = new Date()) {
+  if (now < new Date(now.getFullYear(), 3, 23)) return false;
+  if (st?.season_type === 'off' || st?.season_type === 'pre') return true;
+  return st?.season_type === 'regular' && Number(st.week) <= 1;
+}
+
+// The roster on the clock at every overall pick, or null when that can't be
+// known (auctions, or a draft with no slot map). `pick_order` is a platform's own
+// pick-by-pick list (MFL, ESPN), which already has traded picks in it.
+function draftOrder(info, tradedPicks) {
+  if (info?.pick_order) return info.pick_order;
+  const slots = info?.slot_to_roster_id;
+  if (info?.type === 'auction' || !slots) return null;
+  const teams = info.settings?.teams ?? 12, rounds = info.settings?.rounds ?? 5;
+  const moved = {};
+  for (const tp of tradedPicks || []) moved[`${tp.round}.${tp.roster_id}`] = tp.owner_id;
+  return Array.from({ length: teams * rounds }, (_, i) => {
+    const round = Math.floor(i / teams) + 1, pos = i % teams;
+    const slot = isReversedRound(round, info.type, info.settings?.reversal_round ?? 0) ? teams - pos : pos + 1;
+    const orig = slots[slot] ?? slot;
+    return moved[`${round}.${orig}`] ?? orig;
+  });
+}
+
+// Where the draft stands. Keepers sit in later slots before the draft gets there,
+// so this walks the open pick numbers rather than counting the picks made.
+// `until`: 0 = on the clock, -1 = no picks left, null = can't tell.
+function draftPosition(order, taken, myId, total) {
+  let next = null, until = null, open = 0;
+  const len = order?.length || total;
+  for (let i = 0; i < len; i++) {
+    if (taken.has(i + 1)) continue;
+    if (next === null) next = i;
+    if (order && myId != null && order[i] === myId) { until = open; break; }
+    open++;
+  }
+  if (until === null && order && myId != null) until = -1;
+  return { next, until };
+}
+
+function draftRow(lg, info, picks, tradedPicks, myId, extra) {
+  const teams = info.settings?.teams ?? 12, rounds = info.settings?.rounds ?? 5;
+  const taken = new Set(picks.map((p, i) => p.pick_no ?? i + 1));
+  return {
+    lgId: lg.league_id, lgName: lg.name, source: lg.source || 'sleeper',
+    draftId: String(info.draft_id), name: info.metadata?.name || lg.name,
+    status: info.status, type: info.type || 'snake', teams, rounds, done: picks.length,
+    ...draftPosition(draftOrder(info, tradedPicks), taken, myId, teams * rounds),
+    ...extra,
+  };
+}
+
+// Sleeper, plus MFL and Yahoo, which the worker serves in Sleeper's shapes.
+async function draftsFromLeague(lg) {
+  const list = await api('/league/' + lg.league_id + '/drafts') || [];
+  const live = list.filter(d => d?.status === 'drafting' || d?.status === 'paused');
+  if (!live.length) return [];
+  const rosters = await api('/league/' + lg.league_id + '/rosters').catch(() => []) || [];
+  const myId = rosters.find(r => r.owner_id === S.userId || r.co_owners?.includes(S.userId))?.roster_id ?? null;
+  return Promise.all(live.map(async d => {
+    const [info, picks, traded] = await Promise.all([
+      api('/draft/' + d.draft_id),
+      api('/draft/' + d.draft_id + '/picks'),
+      api('/draft/' + d.draft_id + '/traded_picks').catch(() => []),
+    ]);
+    return draftRow(lg, info, picks || [], traded || [], myId);
+  }));
+}
+
+// ESPN has no draft id: the draft is part of the league, and draftDetail.picks
+// lists every slot in order (with its team) whether it has been made or not.
+async function draftsFromEspn(lg) {
+  const espnId = S.leagueDetails[lg.league_id]?._espnId;
+  if (!espnId) return [];
+  const r = await fetch(`/api/espn/fantasy/${espnId}?view=mDraftDetail&view=mSettings&view=mTeam`, { credentials: 'include' });
+  if (!r.ok) throw new Error('ESPN ' + r.status);
+  const d = await r.json();
+  if (!d.draftDetail?.inProgress) return [];
+  const slots = [...(d.draftDetail.picks || [])].sort((a, b) => a.overallPickNumber - b.overallPickNumber);
+  const teams = (d.teams || []).length || 12;
+  const auction = d.settings?.draftSettings?.type === 'AUCTION';
+  const made = slots.filter(p => p.playerId && p.playerId !== -1).map(p => ({ pick_no: p.overallPickNumber }));
+  const info = {
+    draft_id: 'espn_' + espnId, status: 'drafting', type: auction ? 'auction' : 'snake',
+    settings: { teams, rounds: Math.ceil(slots.length / teams) },
+    pick_order: auction || !slots.length ? null : slots.map(p => p.teamId),
+  };
+  return [draftRow(lg, info, made, [], espnMyTeam(d.teams, S.espnSettings?.swid || '')?.id ?? null)];
+}
+
+// Soonest up first; drafts with no turn to count (auction, no picks left) last.
+function draftSort(a, b) {
+  const key = d => d.until == null || d.until < 0 ? Infinity : d.until;
+  return (key(a) - key(b) || 0) || a.name.localeCompare(b.name);
+}
+
+// {drafts, failed} — `failed` is the number of leagues that couldn't be read.
+function draftsLoad(force = false) {
+  const key = `${S.userId}:${S.leagues.length}`;
+  if (!force && DRAFTS.promise && DRAFTS.key === key && Date.now() - DRAFTS.at < DRAFTS_TTL) return DRAFTS.promise;
+  DRAFTS.key = key; DRAFTS.at = Date.now();
+  DRAFTS.promise = (async () => {
+    await S.espnReady;   // ESPN, MFL and Yahoo leagues arrive after the Sleeper ones
+    DRAFTS.key = `${S.userId}:${S.leagues.length}`;
+    let failed = 0;
+    const found = await Promise.all(S.leagues.map(lg =>
+      (lg.source === 'espn' ? draftsFromEspn(lg) : draftsFromLeague(lg)).catch(() => { failed++; return []; })));
+    return { drafts: found.flat().sort(draftSort), failed };
+  })();
+  return DRAFTS.promise;
+}
+
+function draftCounts(drafts) {
+  return {
+    live: drafts.length,
+    soon: drafts.filter(d => d.until != null && d.until >= 0 && d.until <= DRAFT_SOON).length,
+    now:  drafts.filter(d => d.until === 0).length,
+  };
+}
+
+// "2.05" — round and pick of the next open slot.
+function draftPickLabel(d) {
+  if (d.next == null) return '';
+  return `${Math.floor(d.next / d.teams) + 1}.${String(d.next % d.teams + 1).padStart(2, '0')}`;
+}
+
+// Where to make the pick. Null for platforms with no stable draft-room link.
+function draftRoomUrl(d) {
+  return d.source === 'sleeper' ? `https://sleeper.com/draft/nfl/${d.draftId}` : null;
+}
+
 // ── 5. Draft Queue ────────────────────────────────────────────────────────────
 async function renderDraftQueue(isRefresh = false) {
   if (!isRefresh) {
@@ -16,66 +156,37 @@ async function renderDraftQueue(isRefresh = false) {
     if (b) b.innerHTML = loading('Refreshing');
   }
   try {
-    const draftIds = new Set();
-    await Promise.all(S.leagues.map(async lg => {
-      try {
-        let d = S.leagueDetails[lg.league_id];
-        if (!d) { d = await api('/league/' + lg.league_id); S.leagueDetails[lg.league_id] = d; }
-        if (d?.draft_id) draftIds.add(d.draft_id);
-        // Also fetch all drafts for the league to catch any active draft not linked via draft_id
-        const allLgDrafts = await api('/league/' + lg.league_id + '/drafts').catch(() => null);
-        (allLgDrafts || []).forEach(dr => { if (dr?.draft_id) draftIds.add(dr.draft_id); });
-      } catch(_) {}
-    }));
-    const allDrafts = await Promise.all([...draftIds].map(id => api('/draft/' + id).catch(() => null)));
-    const active = allDrafts.filter(d => d?.status === 'drafting' || d?.status === 'paused');
+    const { drafts, failed } = await draftsLoad(isRefresh);
     const target = document.getElementById('draft-body');
     if (!target) return;
-    if (!active.length) { target.innerHTML = `<div class="empty-state"><p>No live drafts right now</p>
+    const missed = failed ? `<p class="card-meta" style="margin-bottom:12px;">Couldn’t read ${failed} league${failed === 1 ? '' : 's'} — refresh to try again.</p>` : '';
+    if (!drafts.length) { target.innerHTML = `${missed}<div class="empty-state"><p>No live drafts right now</p>
       <p style="margin-top:8px;font-size:0.9rem;">Scheduled drafts can be set up ahead of time in the <a href="/?tab=tracker" data-tab="tracker" style="color:var(--gold-ink);">Draft tracker</a>.</p></div>`; return; }
 
-    const details = await Promise.all(active.map(async d => {
-      const [picks, tradedPicks] = await Promise.all([
-        api('/draft/' + d.draft_id + '/picks'),
-        api('/draft/' + d.draft_id + '/traded_picks'),
-      ]);
-      return { d, picks: picks || [], info: d, tradedPicks: tradedPicks || [] };
-    }));
-
-    const rIdByLeague = {};
-    await Promise.all(details.map(async ({ info }) => {
-      const lgId = info.league_id;
-      if (!lgId || rIdByLeague[lgId] !== undefined) return;
-      try {
-        const rosters = await api('/league/' + lgId + '/rosters');
-        rIdByLeague[lgId] = (rosters || []).find(r => r.owner_id === S.userId)?.roster_id ?? null;
-      } catch(_) { rIdByLeague[lgId] = null; }
-    }));
-
-    target.innerHTML = `<div class="draft-grid">${details.map(({ d, picks, info, tradedPicks }) => {
-      const teams = d.settings?.teams ?? 12, rounds = d.settings?.rounds ?? 5;
-      const total = teams * rounds, done = picks.length;
-      const pct = Math.round((done / total) * 100);
-      const pos = picksUntilMyTurn(info, picks, tradedPicks, rIdByLeague[info.league_id] ?? null);
+    target.innerHTML = `${missed}<div class="draft-grid">${drafts.map(d => {
+      const total = d.teams * d.rounds;
+      const pct = Math.round((d.done / total) * 100);
+      const url = draftRoomUrl(d);
       let countHtml;
-      if (pos === 0)       countHtml = `<div class="draft-count up">On The Clock</div><div class="card-meta">you're up now</div>`;
-      else if (pos > 0)    countHtml = `<div style="display:flex;align-items:baseline;gap:8px;"><span class="draft-count">${pos}</span><span class="card-meta">pick${pos===1?'':'s'} until your turn</span></div>`;
-      else                 countHtml = `<div class="card-meta">No more picks this draft</div>`;
+      if (d.until === 0)       countHtml = `<div class="draft-count up">On The Clock</div><div class="card-meta">you're up now</div>`;
+      else if (d.until > 0)    countHtml = `<div style="display:flex;align-items:baseline;gap:8px;"><span class="draft-count">${d.until}</span><span class="card-meta">pick${d.until===1?'':'s'} until your turn</span></div>`;
+      else if (d.until === -1) countHtml = `<div class="card-meta">No more picks this draft</div>`;
+      else                     countHtml = `<div class="card-meta">${d.type === 'auction' ? 'Auction draft' : 'Pick order not available'}</div>`;
       return `<div class="card">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:14px;">
           <div>
-            <a href="https://sleeper.com/draft/nfl/${esc(d.draft_id)}" target="_blank" class="card-link">${esc(d.metadata?.name || 'Draft')}</a>
-            <div class="card-meta" style="margin-top:3px;">${teams} teams · ${rounds} rounds · ${esc(d.type||'snake')}</div>
+            ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener" class="card-link">${esc(d.name)}</a>` : `<span class="card-link">${esc(d.name)}</span>`}
+            <div class="card-meta" style="margin-top:3px;">${d.teams} teams · ${d.rounds} rounds · ${esc(d.type)}</div>
           </div>
           <span class="badge ${d.status === 'paused' ? 'badge-yellow' : 'badge-green'}">${d.status === 'paused' ? 'Paused' : 'Live'}</span>
         </div>
         ${countHtml}
         <div style="margin-top:14px;">
-          <div class="data-row"><span class="data-row-label">Picks made</span><span class="data-row-val">${done} / ${total}</span></div>
-          <div class="data-row"><span class="data-row-label">Current round</span><span class="data-row-val">${Math.min(Math.floor(done/teams)+1,rounds)}</span></div>
+          <div class="data-row"><span class="data-row-label">Picks made</span><span class="data-row-val">${d.done} / ${total}</span></div>
+          <div class="data-row"><span class="data-row-label">Current round</span><span class="data-row-val">${Math.min(Math.floor((d.next ?? d.done) / d.teams) + 1, d.rounds)}</span></div>
         </div>
         <div class="draft-bar"><div class="draft-bar-fill" style="width:${pct}%"></div></div>
-        <button class="setup-btn" style="margin-top:14px;width:100%;" onclick="trackDraft(${jsArg(String(d.draft_id))})">Track this draft →</button>
+        <button class="setup-btn" style="margin-top:14px;width:100%;" onclick="trackDraft(${jsArg(d.draftId)})">Track this draft →</button>
       </div>`;
     }).join('')}</div>`;
   } catch(e) {
@@ -93,26 +204,6 @@ function isReversedRound(round, type, reversalRound) {
   if (!R || round < R) return round % 2 === 0;
   const baseRev = (R - 1) % 2 === 0;                       // reversed state of round R-1
   return ((round - R) % 2 === 0) ? baseRev : !baseRev;
-}
-
-function picksUntilMyTurn(info, completedPicks, tradedPicks, myRosterId) {
-  const teams = info?.settings?.teams ?? 12, rounds = info?.settings?.rounds ?? 5;
-  const done = completedPicks.length, type = info?.type;
-  const reversalRound = info?.settings?.reversal_round ?? 0;
-  const slotToRoster = info?.slot_to_roster_id ?? {};
-  const tradeMap = {};
-  for (const tp of tradedPicks) tradeMap[`${tp.round}.${tp.roster_id}`] = tp.owner_id;
-  for (let offset = 0; offset < teams * rounds; offset++) {
-    const overall = done + offset;
-    if (overall >= teams * rounds) break;
-    const round = Math.floor(overall / teams) + 1;
-    const pos   = overall % teams;
-    const slot  = isReversedRound(round, type, reversalRound) ? teams - pos : pos + 1;
-    const orig  = slotToRoster[slot] ?? slot;
-    const owner = tradeMap[`${round}.${orig}`] ?? orig;
-    if (owner === myRosterId) return offset;
-  }
-  return -1;
 }
 
 function leagueFlags(lg) {
@@ -1243,3 +1334,5 @@ function combineRankingLists(lists) {
     };
   });
 }
+
+if (typeof module !== 'undefined') module.exports = { draftSeasonNow, draftOrder, draftPosition, draftSort, draftCounts, isReversedRound };

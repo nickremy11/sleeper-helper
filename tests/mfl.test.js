@@ -146,6 +146,7 @@ test('picks, draft, bracket', async () => {
   assert.ok(tp.every(p => p.roster_id !== p.owner_id));
   const d = mflDraft({ year: 2025, lid: '10005', draftResults: fx('draftResults'), nTeams: 10 });
   assert.equal(d.status, 'complete');
+  assert.equal(d.pick_order.length, d.settings.rounds * 10);
   // One slot per team, or no map at all (a traded first-rounder puts a team in two slots).
   if (d.slot_to_roster_id) assert.equal(new Set(Object.values(d.slot_to_roster_id)).size, 10);
   const picks = mflDraftPicks({ idx: ix, draftResults: fx('draftResults') });

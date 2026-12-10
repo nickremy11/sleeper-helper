@@ -434,6 +434,8 @@ export function mflDraft({ year, lid, draftResults, nTeams }) {
     start_time: picks.length ? parseInt(picks[0].timestamp, 10) * 1000 || null : null,
     settings: { rounds, teams: nTeams || r1.length },
     slot_to_roster_id, draft_order: null, metadata: { name: 'MFL draft' },
+    // Who has every pick, traded ones included — the Live Drafts count reads this.
+    pick_order: [...picks].sort((a, b) => a.round - b.round || a.pick - b.pick).map(p => rid(p.franchise)),
   };
 }
 
