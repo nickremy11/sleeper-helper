@@ -213,6 +213,9 @@ async function deleteUserAccount(userId, env) {
     env.DB.prepare('DELETE FROM commish_leagues WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM commish_bylaws WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM commish_dues WHERE user_id = ?').bind(userId),
+    env.DB.prepare('DELETE FROM playoff_pool_members WHERE user_id = ?').bind(userId),
+    // Their pools keep running for everyone else; the commissioner code still works
+    env.DB.prepare('UPDATE playoff_pools SET owner_user_id = NULL WHERE owner_user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM espn_settings WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM mfl_settings WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM yahoo_settings WHERE user_id = ?').bind(userId),
