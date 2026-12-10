@@ -37,14 +37,19 @@ const CM_PPG_MIN_GP      = 2;
 const cmHurtInGame = p => !!p.locked && cmIsOut(p.inj) && p.proj > 0;
 const cmIsOut = s => CM_OUT.has(String(s || '').toUpperCase().replace(/\s+/g, '_'));
 
+// Sleeper is slow to clear a status, so an Out / IR tag only counts once the
+// projection agrees (0). Projected points = he's expected to play (the user's call).
+// With no projection feed the tag is all there is, so it counts.
+const cmOutNow = (p, opts = {}) => cmIsOut(p.inj) && (opts.projKnown === false || !(p.proj > 0));
+
 // Why this player shouldn't be in a lineup this week ([] = nothing wrong).
 function cmProblems(p, opts = {}) {
   const r = [];
   if (p.unknown) return r;
-  if (cmIsOut(p.inj)) r.push(cmInjLabel(p.inj));
+  if (cmOutNow(p, opts)) r.push(cmInjLabel(p.inj));
   if (p.nflFa) r.push('not on an NFL team');
   else if (p.bye && opts.byesKnown !== false) r.push('on bye');
-  if (opts.projKnown !== false && !(p.proj > 0) && !p.bye && !p.nflFa && !cmIsOut(p.inj)) r.push('projected 0');
+  if (opts.projKnown !== false && !(p.proj > 0) && !p.bye && !p.nflFa && !cmOutNow(p, opts)) r.push('projected 0');
   return r;
 }
 function cmInjLabel(s) {

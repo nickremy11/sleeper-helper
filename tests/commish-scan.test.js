@@ -18,7 +18,7 @@ test('a clean lineup has no issues', () => {
 });
 
 test('Out starter with a healthy bench replacement is red, with the fix', () => {
-  const t = base(); t.slots[1].cur.inj = 'Out';
+  const t = base(); Object.assign(t.slots[1].cur, { inj: 'Out', proj: 0 });
   const [x] = cmScanTeam(t);
   assert.strictEqual(x.level, 'red');
   assert.deepStrictEqual(x.reasons, ['Out']);
@@ -125,8 +125,22 @@ test('no projection feed → no projected-0 or bench flags', () => {
 test('an unidentified starter is never flagged; a multi-position bench player can fill', () => {
   const t = base(); t.slots[1].cur = { name: 'TMRB', pos: '', unknown: true, proj: null };
   assert.deepStrictEqual(cmScanTeam(t), []);
-  const u = base(); u.slots[0].cur.inj = 'Out'; u.bench = [P('Taysom', 'TE', { poss: ['TE', 'QB'] })];
+  const u = base(); Object.assign(u.slots[0].cur, { inj: 'Out', proj: 0 }); u.bench = [P('Taysom', 'TE', { poss: ['TE', 'QB'] })];
   assert.strictEqual(cmScanTeam(u)[0].level, 'red');
+});
+
+test('Out / IR with a projection is ignored until the projection is 0', () => {
+  const t = base(); Object.assign(t.slots[1].cur, { inj: 'IR', proj: 12 });
+  assert.deepStrictEqual(cmScanTeam(t), []);
+  t.slots[1].cur.proj = 0;
+  assert.deepStrictEqual(cmScanTeam(t)[0].reasons, ['on IR']);
+  // A projected bench player tagged Out still counts as a replacement.
+  const u = base(); Object.assign(u.slots[1].cur, { inj: 'Out', proj: 0 });
+  u.bench = [P('RB3', 'RB', { inj: 'Out', proj: 9 })];
+  assert.strictEqual(cmScanTeam(u)[0].fix.player.name, 'RB3');
+  // No projection feed: the tag is all we have.
+  const v = base(); v.slots[1].cur.inj = 'Out';
+  assert.deepStrictEqual(cmScanTeam(v, { projKnown: false })[0].reasons, ['Out']);
 });
 
 test('cmWorst picks red over orange over yellow', () => {
