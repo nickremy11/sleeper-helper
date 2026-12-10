@@ -179,7 +179,7 @@ async function maddenOwnership(lg) {
         for (const team of (d.teams || [])) {
           const isMine = espnIsMyTeam(team, swid);
           if (isMine) mineRid.id = team.id;
-          const tname = shOwnerLabel(shEspnOwner(d, team), shEspnTeamName(team), `Team ${team.id}`);
+          const tname = shEspnLabel(d, team, `Team ${team.id}`);
           rosters[team.id] = { name: tname, mine: isMine, players: [] };
           for (const e of (team.roster?.entries || [])) {
             const pl = e.playerPoolEntry?.playerPoolEntry?.player || e.playerPoolEntry?.player;

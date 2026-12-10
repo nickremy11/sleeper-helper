@@ -11,7 +11,9 @@ const MYRANKS_API = 'https://myranks.ffhistorian.com';
 // ── Naming a team: USERNAME first, team name second ────────────────────────
 // Site-wide rule (Dec 2026): a team is shown as its manager's username; the team
 // name, when there is one and it says something different, rides along second.
+// ESPN is the exception: TEAM name first, owner second (shTeamNames / shEspnLabel).
 // Only one known → that one. Every page that names a team goes through these.
+// The helpers below are (first, second, fallback).
 function shOwnerName(username, teamName, fallback = '') {
   return String(username || '').trim() || String(teamName || '').trim() || fallback;
 }
@@ -35,6 +37,10 @@ function shEspnOwner(res, team) {
   return m ? (m.displayName || `${m.firstName || ''} ${m.lastName || ''}`.trim()) : '';
 }
 const shEspnTeamName = t => t?.name || [t?.location, t?.nickname].filter(Boolean).join(' ');
+// An ESPN team on one line: "Team Name (owner)".
+const shEspnLabel = (res, team, fallback = '') => shOwnerLabel(shEspnTeamName(team), shEspnOwner(res, team), fallback);
+// A loaded {ownerName, teamName, espn?} team → [first, second], to spread into the helpers above.
+const shTeamNames = t => t.espn ? [t.teamName, t.ownerName] : [t.ownerName, t.teamName];
 
 // This account's MFL leagues for a season, straight from the saved list (no MFL
 // reads), as [{league_id: 'mfl_{year}_{id}', name}]. For league pickers.

@@ -158,10 +158,9 @@ async function lsLoadEspnLeague(lg) {
 
     const rosterPlayers = {}, rosterStats = {}, rosterNames = {};
     for (const t of teams) {
-      // Owner (ESPN display name, from members) first, team name second — the
-      // site rule. Scout renders these on its result cards — ESPN has no /users
+      // Team name first, owner (ESPN display name, from members) second. Scout renders these on its result cards — ESPN has no /users
       // endpoint to resolve a team id against the way Sleeper does.
-      rosterNames[t.id] = shOwnerLabel(shEspnOwner(d, t), shEspnTeamName(t), 'Team ' + t.id);
+      rosterNames[t.id] = shEspnLabel(d, t, 'Team ' + t.id);
       const pids = [];
       for (const entry of (t.roster?.entries || [])) {
         const pl  = entry.playerPoolEntry?.playerPoolEntry?.player || entry.playerPoolEntry?.player;
