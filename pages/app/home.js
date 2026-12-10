@@ -73,15 +73,18 @@ async function dashLineups(regular) {
     const rows = lineups.map(fix => ({ fix, s: luLineupStatus(fix) }));
     const bad  = rows.filter(r => r.s.level === 'bad');
     const warn = rows.filter(r => r.s.level === 'warn');
+    const caution = rows.filter(r => r.s.level === 'caution');
     const ok   = rows.filter(r => r.s.level === 'ok').length;
     const stat = `<div class="dash-stats">
       <div><b class="${bad.length ? 'bad' : ''}">${bad.length}</b><span>action needed</span></div>
       <div><b class="${warn.length ? 'warn' : ''}">${warn.length}</b><span>could be better</span></div>
+      ${caution.length ? `<div><b class="caution">${caution.length}</b><span>caution</span></div>` : ''}
       <div><b>${ok}</b><span>optimal</span></div>
     </div>`;
-    const list = [...bad, ...warn].slice(0, 6).map(r =>
+    const flagged = [...bad, ...warn, ...caution];
+    const list = flagged.slice(0, 6).map(r =>
       dashLine(`<span class="dash-lg">${esc(r.fix.leagueName)}</span><span class="dash-badge ${r.s.level}">${esc(r.s.label)}</span>${r.s.detail ? `<span class="dash-sub">${esc(r.s.detail)}</span>` : ''}`));
-    const more = bad.length + warn.length > 6 ? dashLine(`+ ${bad.length + warn.length - 6} more`, 'dim') : '';
+    const more = flagged.length > 6 ? dashLine(`+ ${flagged.length - 6} more`, 'dim') : '';
     const chopped = (LU.chopped || []).length
       ? dashLine(`🪓 Chopped from ${LU.chopped.map(c => esc(c.leagueName)).join(', ')} — not counted`, 'dim') : '';
     fill(stat + (list.length ? list.join('') + more : dashLine('Every lineup is set. ✓', 'good')) + chopped);

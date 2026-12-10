@@ -1113,6 +1113,13 @@ function luQuestionableStarters(fix) {
                      .map(p => ({ pid: p, name: luPlayerName(p), tag: String(S.players[p]?.injury_status || '').toUpperCase().startsWith('D') ? 'D' : 'Q' }));
 }
 
+// Can the roster itself fix slot i? Same candidates as the Injury Swap (one-hop
+// promotions included), and he has to be projected to score — a bye or Out body
+// isn't a fix. With no projection feed any candidate counts.
+function luHasFix(fix, i) {
+  return lswCandidates(fix, i).some(c => !luHaveProj() || c.pts > 0);
+}
+
 // Per-league lineup health, used for the collapsed summary badge.
 function luLineupStatus(fix) {
   const pc   = luPtsCtx(fix);
@@ -1122,7 +1129,8 @@ function luLineupStatus(fix) {
   const opt  = have ? prop.reduce((s, p) => s + luPlayerPts(p, pc), 0) : null;
   const gain = have ? opt - cur : 0;
 
-  const empty   = fix.starters.filter(p => !p || p === '0').length;
+  const isEmpty = p => !p || p === '0';
+  const empty   = fix.starters.filter(isEmpty).length;
   // An Out player whose game has already kicked off is a sunk zero — there is
   // nothing left to do about him, so he must not keep the card screaming
   // "Action needed" for the rest of the week.
@@ -1134,11 +1142,20 @@ function luLineupStatus(fix) {
   const sameSet = curSet.size === propSet.size && [...curSet].every(p => propSet.has(p));
   const arrDiff = prop.some((p, i) => String(p) !== String(fix.starters[i]));
 
+  // Red only when the roster can actually fix one of them. A hole nobody on the
+  // roster can fill (often on purpose, when tanking) is a quieter "Caution".
+  const holes = fix.starters.map((p, i) => i).filter(i => {
+    const p = fix.starters[i];
+    return isEmpty(p) || (luBadInj(S.players[p]?.injury_status) && !luLocked(p));
+  });
+  const stuck   = holes.length > 0 && !holes.some(i => luHasFix(fix, i));
+  const problem = empty ? empty + ' empty slot' + (empty > 1 ? 's' : '') : 'Out: ' + injured.join(', ');
+
   let level = 'na', label = '—', detail = '';
-  if (empty)               { level = 'bad';  label = 'Action needed'; detail = empty + ' empty slot' + (empty > 1 ? 's' : ''); }
-  else if (injured.length) { level = 'bad';  label = 'Action needed'; detail = 'Out: ' + injured.join(', '); }
-  else if (!sameSet)       { level = 'warn'; label = 'Suboptimal';    detail = gain > 0.05 ? '+' + gain.toFixed(1) + ' pts available' : 'better players available'; }
-  else if (arrDiff)        { level = 'warn'; label = 'Reorder';       detail = 'kickoff order'; }
+  if (holes.length && !stuck)  { level = 'bad';  label = 'Action needed'; detail = problem; }
+  else if (!sameSet && (!stuck || gain > 0.05)) { level = 'warn'; label = 'Suboptimal'; detail = gain > 0.05 ? '+' + gain.toFixed(1) + ' pts available' : 'better players available'; }
+  else if (stuck)              { level = 'caution'; label = 'Caution';    detail = problem + ' — nothing on the bench can fill ' + (holes.length > 1 ? 'them' : 'it'); }
+  else if (arrDiff)            { level = 'warn'; label = 'Reorder';       detail = 'kickoff order'; }
   else if (luCanOptimize('projections')) { level = 'ok'; label = 'Optimal'; }
   return { level, label, detail, cur, opt, gain };
 }
@@ -1238,7 +1255,7 @@ function luToggleFa() {
   luRenderLineupCards();
 }
 
-const LU_LEVEL_COLOR = { bad: 'var(--c-red)', warn: 'var(--c-amber)', ok: 'var(--c-green)', na: 'var(--brown-light)' };
+const LU_LEVEL_COLOR = { bad: 'var(--c-red)', warn: 'var(--c-amber)', caution: 'var(--c-blue)', ok: 'var(--c-green)', na: 'var(--brown-light)' };
 
 // Right-hand side of the card summary: reason + points + status badge.
 function luSummaryMeta(fix, idx) {
@@ -2524,11 +2541,12 @@ function luChoppedHtml() {
 // The three status counts beside the page title. Same statuses as the card
 // badges, so the numbers always add up to the cards below.
 function luCountsHtml() {
-  const n = { bad: 0, warn: 0, ok: 0 };
+  const n = { bad: 0, warn: 0, caution: 0, ok: 0 };
   LU.lineups.forEach(f => { const l = luLineupStatus(f).level; if (l in n) n[l]++; });
   return `<div class="lu-counts" id="lu-counts">
     <div><b class="${n.bad ? 'bad' : ''}">${n.bad}</b>Action needed</div>
     <div><b>${n.warn}</b>Could be better</div>
+    ${n.caution ? `<div><b class="caution">${n.caution}</b>Caution</div>` : ''}
     <div><b>${n.ok}</b>Optimal</div>
   </div>`;
 }
