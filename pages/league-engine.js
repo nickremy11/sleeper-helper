@@ -43,12 +43,19 @@ function pickOptimalLineup(pool, rosterPositions) {
   const dedicated = slots.filter(s => !SLOT_ELIG[s]);
   const flexes = slots.filter(s => SLOT_ELIG[s]).sort((a, b) => FLEX_ORDER.indexOf(a) - FLEX_ORDER.indexOf(b));
   const left = [...pool].sort((a, b) => b.pts - a.pts);
-  const starters = [];
-  for (const slot of [...dedicated, ...flexes]) {
-    const elig = SLOT_ELIG[slot] || [crNormPos(slot)];
-    const i = left.findIndex(p => elig.includes(p.pos));
-    if (i >= 0) starters.push({ ...left.splice(i, 1)[0], slot: SLOT_ELIG[slot] ? slot : crNormPos(slot) });
-  }
+  const order = [...dedicated, ...flexes];
+  const eligOf = slot => SLOT_ELIG[slot] || [crNormPos(slot)];
+  // `poss` = every position he can play (an LB listed DL/LB fits a DL slot).
+  const fits = (p, elig) => (p.poss || [p.pos]).some(x => elig.includes(x));
+  const assign = order.map(slot => {
+    const i = left.findIndex(p => fits(p, eligOf(slot)));
+    return i >= 0 ? left.splice(i, 1)[0] : null;
+  });
+  // Multi-position players break the nesting greedy relies on; repair it.
+  if (typeof lineupImprove === 'function')
+    lineupImprove(assign, left, (p, k) => fits(p, eligOf(order[k])), p => p.pts);
+  const starters = assign.map((p, k) => p && { ...p, slot: SLOT_ELIG[order[k]] ? order[k] : crNormPos(order[k]) }).filter(Boolean);
+  left.sort((a, b) => b.pts - a.pts);
   return { starters, bench: left };
 }
 
@@ -56,7 +63,7 @@ function lineupPool(playerIds, players, ptsOf) {
   return (playerIds || []).map(pid => {
     const p = players[pid];
     const pos = p && crNormPos(p.position);
-    return pos ? { pid, pos, name: p.full_name || pid, pts: ptsOf(pid) } : null;
+    return pos ? { pid, pos, poss: typeof playerPosList === 'function' ? playerPosList(p) : [pos], name: p.full_name || pid, pts: ptsOf(pid) } : null;
   }).filter(Boolean);
 }
 

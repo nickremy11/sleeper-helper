@@ -35,6 +35,60 @@ const SLOT_ELIG = {
 };
 const FLEX_ORDER = ['WRRB_FLEX', 'REC_FLEX', 'FLEX', 'SUPER_FLEX', 'IDP_FLEX'];
 
+// Every position a Sleeper player can be slotted at: his `position` plus his
+// `fantasy_positions` (an LB listed DL/LB can start in a DL slot — Sleeper's own
+// slot picker only lists primary DLs, but the write is accepted). `norm` maps a
+// raw position to a slot position (crNormPos by default); unknowns drop out.
+function playerPosList(p, norm = crNormPos) {
+  if (!p) return [];
+  const out = [];
+  for (const raw of [p.position, ...(p.fantasy_positions || [])]) {
+    const n = norm(raw);
+    if (n && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+// Fixes what a slot-by-slot greedy fill gets wrong once one player can play two
+// positions: slots LB, DL with X (DL/LB 10), Y (LB 8), Z (DL 2) — greedy puts X at
+// LB and Z at DL (12) when X at DL + Y at LB is 18. Repeats the best single move
+// until none helps: a bench player c takes slot i, and the man there either goes
+// to the bench or slides into another slot j, benching whoever held j.
+//   assign    slot → item | null (mutated)      bench  unused items (mutated)
+//   fits(item, slotIdx)    val(item) → number, or null = not comparable (never moved)
+//   canChange(slotIdx)
+function lineupImprove(assign, bench, fits, val, canChange = () => true) {
+  const v = it => (it == null ? 0 : val(it));
+  for (let guard = 0; guard < 100; guard++) {
+    let best = null;
+    for (const c of bench) {
+      const vc = v(c);
+      if (vc == null) continue;
+      for (let i = 0; i < assign.length; i++) {
+        if (!canChange(i) || !fits(c, i)) continue;
+        const a = assign[i], va = v(a);
+        if (va == null) continue;
+        if (vc - va > 1e-9 && (!best || vc - va > best.gain)) best = { gain: vc - va, c, i };
+        if (a == null) continue;
+        for (let j = 0; j < assign.length; j++) {
+          if (j === i || !canChange(j) || !fits(a, j)) continue;
+          const vb = v(assign[j]);
+          if (vb == null) continue;
+          if (vc - vb > 1e-9 && (!best || vc - vb > best.gain)) best = { gain: vc - vb, c, i, j };
+        }
+      }
+    }
+    if (!best) return assign;
+    const { c, i, j } = best;
+    bench.splice(bench.indexOf(c), 1);
+    const out = j == null ? assign[i] : assign[j];
+    if (j != null) assign[j] = assign[i];
+    assign[i] = c;
+    if (out != null) bench.push(out);
+  }
+  return assign;
+}
+
 function crNormPos(raw) {
   if (!raw) return null;
   const p = String(raw).toUpperCase();

@@ -14,6 +14,8 @@ const LM_POS_CV = { QB: 0.43, RB: 0.50, WR: 0.52, TE: 0.58, DL: 0.55, LB: 0.55, 
 const LM_SD_FLOOR = 2;  // a 3-point flex play can still go off; pure CV says he can't
 
 const LM_POS_NORM = { DE: 'DL', DT: 'DL', NT: 'DL', ILB: 'LB', OLB: 'LB', MLB: 'LB', CB: 'DB', S: 'DB', SS: 'DB', FS: 'DB', SAF: 'DB', DST: 'DEF' };
+// Every position a line can fill (a DL/LB fits a DL slot); old lines carry only pos.
+const lmFits = (l, elig) => (l.poss || [l.pos]).some(x => elig.includes(x));
 const lmPos = p => { const u = String(p || '').toUpperCase(); return LM_POS_NORM[u] || u; };
 
 // Toss-up = the middle 20% of win probability.
@@ -44,7 +46,7 @@ function lmPhi(z) {
 // whether that game is being played right now (falls back to 0 < f < 1). An `out`
 // player projects nothing more at any point — not playing is not playing, and a
 // projection lags a scratch — but points he has already scored are his.
-function lmLine({ pid, name, pts, proj, pos, f, out, live }) {
+function lmLine({ pid, name, pts, proj, pos, poss, f, out, live }) {
   const P = lmPos(pos);
   const now = pts || 0;
   const expected = out ? 0 : (proj || 0);
@@ -56,7 +58,7 @@ function lmLine({ pid, name, pts, proj, pos, f, out, live }) {
   const sd = expected > 0 ? Math.max((LM_POS_CV[P] ?? 0.50) * expected, LM_SD_FLOOR) * Math.sqrt(f) : 0;
   const isLive = live ?? (f > 0 && f < 1);
   return {
-    pid, name, pos: P, pts: now, rest, sd, f, expFinal: now + rest, out: !!out,
+    pid, name, pos: P, poss: [...new Set([P, ...(poss || []).map(lmPos)])], pts: now, rest, sd, f, expFinal: now + rest, out: !!out,
     live: !out && f > 0 && isLive,          // on the field now
     toGo: !out && f > 0 && !isLive,         // game still to kick off
     left: !out && f > 0 && expected > 0,
@@ -78,8 +80,14 @@ function lmFillOptimal(slots, bench) {
   const open = slots.map((s, i) => i).filter(i => !out[i])
     .sort((a, b) => slots[a].elig.length - slots[b].elig.length || a - b);
   for (const i of open) {
-    const k = pool.findIndex(l => slots[i].elig.includes(l.pos));
+    const k = pool.findIndex(l => lmFits(l, slots[i].elig));
     if (k >= 0) out[i] = pool.splice(k, 1)[0];
+  }
+  // A DL/LB player breaks the nesting the narrowest-first fill relies on.
+  const fix = root.lineupImprove || (typeof lineupImprove === 'function' ? lineupImprove : null);
+  if (fix) {
+    const free = new Set(open);
+    fix(out, pool, (l, i) => lmFits(l, slots[i].elig), l => l.expFinal, i => free.has(i));
   }
   return out;
 }
@@ -92,13 +100,15 @@ function lmBestLineup(lines, rosterPositions) {
   const dedicated = slots.filter(s => !SLOT_ELIG[s]);
   const flexes = slots.filter(s => SLOT_ELIG[s]).sort((a, b) => FLEX_ORDER.indexOf(a) - FLEX_ORDER.indexOf(b));
   const pool = [...lines].sort((a, b) => b.expFinal - a.expFinal);
-  const out = [];
-  for (const slot of [...dedicated, ...flexes]) {
-    const elig = SLOT_ELIG[slot] || [slot];
-    const i = pool.findIndex(l => elig.includes(l.pos));
-    if (i >= 0) out.push(pool.splice(i, 1)[0]);
-  }
-  return out;
+  const order = [...dedicated, ...flexes];
+  const eligOf = slot => SLOT_ELIG[slot] || [slot];
+  const out = order.map(slot => {
+    const i = pool.findIndex(l => lmFits(l, eligOf(slot)));
+    return i >= 0 ? pool.splice(i, 1)[0] : null;
+  });
+  const fix = root.lineupImprove || (typeof lineupImprove === 'function' ? lineupImprove : null);
+  if (fix) fix(out, pool, (l, k) => lmFits(l, eligOf(order[k])), l => l.expFinal);
+  return out.filter(Boolean);
 }
 
 // `now` is the platform's own team score. `lines` may carry extra display fields

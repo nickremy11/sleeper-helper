@@ -283,7 +283,7 @@ function lmSleeperLine(c, m, pid, slot, idx) {
   const pts = m.players_points?.[pid] || 0;
   const lk = lmLockOf(c, pl?.team, pts);
   return {
-    ...lmLine({ pid, name: mnmName(pid), pts, pos: pl?.position, proj: c.sleeperPts(pid),
+    ...lmLine({ pid, name: mnmName(pid), pts, pos: pl?.position, poss: pl?.fantasy_positions, proj: c.sleeperPts(pid),
                 f: c.fracs[pl?.team] ?? 0, out: lmIsOut(pl?.injury_status), live: lk.live }),
     slot, idx, team: pl?.team || null, inj: pl?.injury_status || null, locked: lk.locked,
   };

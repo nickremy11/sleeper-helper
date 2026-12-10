@@ -955,6 +955,18 @@ function luHaveProj() {
 // preview path works tokenless).
 function luCanWrite() { return !!(S.token || S.auth?.has_token); }
 
+// Every position this player can be slotted at in this league. Sleeper lets a
+// player fill any of his fantasy_positions (an LB listed DL/LB can start at DL,
+// even though Sleeper's own slot picker only offers primary DLs). The other
+// platforms have their own eligibility rules, so they keep the primary position.
+function luPosList(pid, fix) {
+  const p = S.players[pid];
+  if (!p) return [];
+  if (luReadOnly(fix)) { const pos = luNormPos(p.position); return pos ? [pos] : []; }
+  return playerPosList(p, luNormPos);
+}
+function luFits(elig, pid, fix) { return !!elig && luPosList(pid, fix).some(x => elig.includes(x)); }
+
 function luSlotElig(slot) {
   if (SLOT_ELIG[slot]) return SLOT_ELIG[slot];
   const pos = luNormPos(slot);
@@ -984,7 +996,7 @@ function luBuildOptimalStarters(fix, src) {
     if (luLocked(pid) && !startSet.has(String(pid))) return null;              // game started — can't be started now
     const pos = luNormPos(p.position);
     if (!pos) return null;
-    return { pid: String(pid), pos };
+    return { pid: String(pid), pos, poss: luPosList(pid, fix) };
   }).filter(Boolean);
   const byId    = {}; pool.forEach(p => { byId[p.pid] = p; });
   const poolIds = new Set(pool.map(p => p.pid));
@@ -1003,7 +1015,7 @@ function luBuildOptimalStarters(fix, src) {
     // mode leaves them alone, and so does ranks mode when nothing eligible on the
     // roster is actually ranked — no reason to churn a kicker on no information.
     if ((elig[0] === 'K' || elig[0] === 'DEF') &&
-        (src !== 'ranks' || !pool.some(p => elig.includes(p.pos) && luRankInfo(p.pid)))) locked[i] = true;
+        (src !== 'ranks' || !pool.some(p => p.poss.some(x => elig.includes(x)) && luRankInfo(p.pid)))) locked[i] = true;
   });
 
   // Phase 1 — greedy assignment, every slot filled (specific slots first, then flex)
@@ -1011,7 +1023,7 @@ function luBuildOptimalStarters(fix, src) {
   const pick = (elig, kind) => {
     let best = null, bestKey = null;
     for (const p of pool) {
-      if (used.has(p.pid) || !elig.includes(p.pos)) continue;
+      if (used.has(p.pid) || !p.poss.some(x => elig.includes(x))) continue;
       const k = luSortKey(p.pid, kind, pc, src);
       if (!bestKey || luCmpKey(k, bestKey) < 0) { best = p; bestKey = k; }
     }
@@ -1022,6 +1034,20 @@ function luBuildOptimalStarters(fix, src) {
   // QB2 rather than your QB1 — the QB slot has already claimed him.
   slots.forEach((slot, i) => { if (!locked[i] && !SLOT_ELIG[slot]) assign[i] = pick(luSlotElig(slot), 'dedicated'); });
   slots.forEach((slot, i) => { if (!locked[i] &&  SLOT_ELIG[slot]) assign[i] = pick(SLOT_ELIG[slot], luSlotKind(slot)); });
+
+  // Phase 1b — players who can play two positions (DL/LB, DB/LB) break the
+  // slot-by-slot greedy: whichever of DL/LB comes first grabs him even when the
+  // other slot needed him more. Repair it on projected points — only among
+  // players the sheet doesn't rank in ranks mode, since sheet ranks don't add up.
+  {
+    const benchIds = pool.filter(p => !used.has(p.pid)).map(p => p.pid);
+    const slotIds  = assign.map((pid, i) => (pid === '0' ? null : pid));
+    lineupImprove(slotIds, benchIds,
+      (pid, k) => !!byId[pid] && byId[pid].poss.some(x => (luSlotElig(slots[k]) || []).includes(x)),
+      pid => (src === 'ranks' && luRankInfo(pid, pc)) ? null : luPlayerPts(pid, pc),
+      k => !locked[k] && !!luSlotElig(slots[k]));
+    slotIds.forEach((pid, i) => { if (!locked[i]) assign[i] = pid == null ? '0' : pid; });
+  }
 
   // Phase 2 — value-neutral swaps to match the current lineup where eligibility allows
   const cur = fix.starters.map(String);
@@ -1034,8 +1060,8 @@ function luBuildOptimalStarters(fix, src) {
         if (locked[j]) continue;
         const ej = luSlotElig(slots[j]); if (!ej) continue;
         const pi = byId[assign[i]], pj = byId[assign[j]];
-        const iIntoJ = assign[i] === '0' || (pi && ej.includes(pi.pos));   // stays eligible after swap
-        const jIntoI = assign[j] === '0' || (pj && ei.includes(pj.pos));
+        const iIntoJ = assign[i] === '0' || (pi && pi.poss.some(x => ej.includes(x)));   // stays eligible after swap
+        const jIntoI = assign[j] === '0' || (pj && pj.poss.some(x => ei.includes(x)));
         if (!iIntoJ || !jIntoI) continue;
         const before = (assign[i] === cur[i]) + (assign[j] === cur[j]);
         const after  = (assign[j] === cur[i]) + (assign[i] === cur[j]);
@@ -1154,7 +1180,7 @@ function luFaUpgrades(fix) {
     if (!pos) continue;
     const pts = luPlayerPts(pid, pc);
     if (!(pts > 0)) continue;
-    fas.push({ pid, pos, pts });
+    fas.push({ pid, pos, poss: luPosList(pid, fix), pts });
   }
   if (!fas.length) { fix._fa = []; fix._faEpoch = ep; return fix._fa; }
 
@@ -1166,7 +1192,7 @@ function luFaUpgrades(fix) {
     const elig = luSlotElig(slot); if (!elig) return;
     const curPts = cur === '0' ? 0 : luPlayerPts(cur, pc);
     for (const f of fas) {
-      if (!elig.includes(f.pos)) continue;
+      if (!f.poss.some(x => elig.includes(x))) continue;
       const gain = f.pts - curPts;
       if (gain >= LU_FA_MIN_GAIN) pairs.push({ slotIdx: i, slot, cur, curPts, pid: f.pid, pos: f.pos, pts: f.pts, gain });
     }
@@ -1787,7 +1813,7 @@ function lswCandidates(fix, slotIdx) {
     const p = S.players[pid];
     if (!p || luBadInj(p.injury_status)) return false;
     if (luLocked(pid)) return false;              // his game has started — can't be started now
-    return eligList.includes(luNormPos(p.position));
+    return luFits(eligList, pid, fix);
   });
 
   // pid → best plan found for him. Direct always wins over a hop (one slot moves
@@ -1814,7 +1840,7 @@ function lswCandidates(fix, slotIdx) {
     // someone worth promoting — never slide an already-ruled-out starter upward.
     if (!p || luBadInj(p.injury_status)) return;
     if (luLocked(cur)) return;                    // a playing starter can't be slid to another slot
-    if (!elig.includes(luNormPos(p.position))) return;
+    if (!luFits(elig, cur, fix)) return;
     const openElig = luSlotElig(slot);
     if (!openElig) return;
     const promoteKey = luSortKey(cur, kind, pc, 'ranks');

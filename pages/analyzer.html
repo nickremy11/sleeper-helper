@@ -436,8 +436,8 @@
 
   <script src="/shared-nav.js?v=20261204"></script>
   <script src="/shared-core.js?v=20261209"></script>
-  <script src="/shared-utils.js?v=20261207"></script>
-  <script src="/league-engine.js?v=20261208b"></script>
+  <script src="/shared-utils.js?v=20261209b"></script>
+  <script src="/league-engine.js?v=20261209b"></script>
   <script src="/league-scenarios.js?v=20261209b"></script>
   <script src="/shared-auth.js?v=20261124"></script>
   <script>
@@ -2367,7 +2367,7 @@
     AZ_LIVE.loading = true; AZ_LIVE.err = null; azRedraw();
     try {
       await Promise.all([
-        typeof lmLine === 'function' ? null : azLoadScript('/matchup-tracker.js?v=20261123'),
+        typeof lmLine === 'function' ? null : azLoadScript('/matchup-tracker.js?v=20261209b'),
         typeof mnmRemainingFrac === 'function' ? null : azLoadScript('/miracle.js?v=20261117'),
       ]);
       AZ_LIVE.data = await azLiveFetch(fresh);

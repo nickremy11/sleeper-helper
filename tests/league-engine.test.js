@@ -11,7 +11,7 @@ const pages = path.join(__dirname, '..', 'pages');
 const src = ['shared-core.js', 'shared-utils.js', 'league-engine.js'].map(f => fs.readFileSync(path.join(pages, f), 'utf8')).join('\n');
 const ctx = { console, URLSearchParams, location: { hostname: 'helper.ffhistorian.com' }, window: { addEventListener() {} } };
 vm.createContext(ctx);
-const E = vm.runInContext(`${src}\n;({ SLOT_ELIG, optimalLineupAndSigma, pickOptimalLineup, bracketByeSlots, runSimulation, finalStandingOdds, playoffSeeds, sleeperMaxPf, ownedPicks, rosterOwnerNames, getPickValue, buildPickValueMap, fcTeMult, fcApplyTeMult, teSlotCount, ESPN_POS_MAP, crNormPos, normName, csvTable, espnMyTeam, espnSlotList })`, ctx);
+const E = vm.runInContext(`${src}\n;({ SLOT_ELIG, lineupImprove, optimalLineupAndSigma, pickOptimalLineup, bracketByeSlots, runSimulation, finalStandingOdds, playoffSeeds, sleeperMaxPf, ownedPicks, rosterOwnerNames, getPickValue, buildPickValueMap, fcTeMult, fcApplyTeMult, teSlotCount, ESPN_POS_MAP, crNormPos, normName, csvTable, espnMyTeam, espnSlotList })`, ctx);
 
 const plain = v => JSON.parse(JSON.stringify(v));
 
@@ -245,4 +245,24 @@ test('playoff power: teams that trade the top spot can both read 100', () => {
   // A one-week hole still costs.
   const h = PP.playoffPowerScores([row('top', [130, 130, 130]), row('hole', [130, 130, 90])]);
   assert.ok(h.hole.score < 90 && h.hole.score > 30, `hole ${h.hole.score}`);
+});
+
+test('a DL/LB player fills whichever IDP slot the lineup needs him in', () => {
+  const pool = [
+    { pid: 'x', pos: 'LB', poss: ['LB', 'DL'], pts: 10 },
+    { pid: 'y', pos: 'LB', pts: 8 },
+    { pid: 'z', pos: 'DL', pts: 2 },
+  ];
+  const { starters, bench } = E.pickOptimalLineup(pool, ['LB', 'DL', 'BN']);
+  assert.deepStrictEqual(plain(starters.map(s => [s.slot, s.pid])), [['LB', 'y'], ['DL', 'x']]);
+  assert.deepStrictEqual(plain(bench.map(p => p.pid)), ['z']);
+});
+
+test('lineupImprove slides a player to free his slot for a better bench player', () => {
+  const fits = { x: [0, 1], y: [0], z: [1] };
+  const assign = ['x', 'z'], bench = ['y'];
+  const val = { x: 10, y: 8, z: 2 };
+  E.lineupImprove(assign, bench, (p, k) => fits[p].includes(k), p => val[p]);
+  assert.deepStrictEqual(assign, ['y', 'x']);
+  assert.deepStrictEqual(bench, ['z']);
 });
