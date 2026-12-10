@@ -786,11 +786,12 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 .roi-status.err { color: var(--c-red); font-style: normal; }
 .roi-pill { background: none; border: 1px solid var(--brown-mid); color: var(--brown-light); font-family: var(--font-body), serif; font-size: 0.85rem; padding: 3px 10px; border-radius: 2px; cursor: pointer; }
 .roi-pill.on { background: var(--brown-dark); color: var(--gold-light); border-color: var(--gold); }
-.roi-wrap { overflow-x: auto; border: 1px solid var(--brown-mid); background: var(--brown-dark); }
+.roi-wrap { overflow: auto; max-height: calc(100vh - var(--roi-top, 60px) - 16px); scroll-padding-top: 80px; border: 1px solid var(--brown-mid); background: var(--brown-dark); }
 .roi-table { border-collapse: separate; border-spacing: 0; min-width: 100%; font-size: 0.9rem; }
 .roi-table th, .roi-table td { background: var(--brown-dark); color: var(--parchment); font-family: var(--font-body), serif; white-space: nowrap; padding: 0; border-bottom: 1px dashed rgba(var(--tint),0.06); }
-.roi-table thead th { background: var(--ink-bg); font-family: var(--font-display), serif; font-size: 0.61rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--gold); padding: 7px 6px; text-align: right; border-bottom: 2px solid var(--brown-mid); }
-.roi-table thead tr.roi-yr th { font-size: 0.65rem; text-align: center; color: var(--gold-light); border-bottom: 1px solid var(--brown-mid); }
+.roi-table thead { position: sticky; top: 0; z-index: 4; }
+.roi-table thead th { background: var(--ink-bg); font-family: var(--font-head), serif; font-size: 0.85rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--gold-light); padding: 8px 6px; text-align: right; border-bottom: 2px solid var(--brown-mid); }
+.roi-table thead tr.roi-yr th { font-size: 0.95rem; text-align: center; color: var(--gold-light); border-bottom: 1px solid var(--brown-mid); }
 .roi-table thead tr.roi-yr th.roi-now { color: var(--parchment); }
 .roi-table tbody tr:hover td { background: var(--card-hover); }
 .roi-table .roi-ys { border-left: 1px solid var(--brown-mid); }
@@ -822,15 +823,22 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 .roi-ed { visibility: hidden; background: none; border: none; color: var(--brown-light); cursor: pointer; font-size: 0.8rem; padding: 0 2px; }
 .roi-table tr:hover .roi-ed { visibility: visible; }
 .roi-ed:hover { color: var(--gold-light); }
+.roi-ed.roi-del:hover { color: var(--c-red); }
+@media (hover: none) { .roi-ed { visibility: visible; } }
 .roi-src { font-size: 0.7rem; color: var(--brown-light); font-style: italic; }
 .roi-hid td { opacity: 0.45; }
-.roi-table tfoot td { background: var(--ink-bg); font-weight: 600; padding: 7px 8px; text-align: right; border-top: 2px solid var(--brown-mid); border-bottom: none; }
+.roi-left .roi-nm-t { color: var(--brown-light); font-weight: 400; }
+.roi-table tr.roi-left-1 td { border-top: 3px solid var(--gold); }
+.roi-leave { visibility: hidden; background: none; border: none; padding: 0; margin-left: 8px; font: inherit; font-style: normal; text-decoration: underline; color: var(--card-gold); cursor: pointer; }
+.roi-table tr:hover .roi-leave { visibility: visible; }
+@media (hover: none) { .roi-leave { visibility: visible; } }
+.roi-table tfoot td { --c-green: #8ee68e; --c-red: #ff9d90; background: var(--ink-bg); font-weight: 600; padding: 7px 8px; text-align: right; border-top: 2px solid var(--brown-mid); border-bottom: none; }
 .roi-table tfoot td.roi-tot { background: var(--ink-bg) !important; }
 .roi-pos { color: var(--c-green) !important; }
 .roi-neg { color: var(--c-red) !important; }
 .roi-sub { margin-top: 30px; }
 .roi-hint { font-family: var(--font-body), serif; font-style: italic; font-size: 0.88rem; color: var(--brown-light); margin-top: 10px; }
-.roi-sum th { cursor: default; }
+.ls-table.roi-sum th { cursor: default; font-family: var(--font-head), serif; font-size: 0.85rem; font-weight: 700; letter-spacing: 0.06em; color: var(--gold-light); }
 .roi-sum td.r, .roi-sum th.r { text-align: right; }
 .roi-sum tr.roi-all td { border-top: 2px solid var(--gold); font-weight: 600; color: var(--gold-light); }
 .roi-sum .roi-tag { font-size: 0.75rem; font-style: italic; color: var(--brown-light); margin-left: 6px; }
@@ -981,7 +989,7 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 <script src="/app/waivers.js?v=20261206"></script>
 <script src="/app/lineups.js?v=20261209b"></script>
 <script src="/app/ranks-grid.js?v=20261129"></script>
-<script src="/app/roi.js?v=20261117"></script>
+<script src="/app/roi.js?v=20261209b"></script>
 <script src="/app/guide.js?v=20261203"></script>
 <script src="/app/drafts.js?v=20261209"></script>
 <script src="/app/rostership.js?v=20261125"></script>

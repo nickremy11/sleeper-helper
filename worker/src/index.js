@@ -1024,7 +1024,7 @@ async function handleRoi(request, env) {
 
   if (request.method === 'GET') {
     const [lg, ss] = await env.DB.batch([
-      env.DB.prepare('SELECT id, name, platform, buy_in, hidden FROM roi_leagues WHERE user_id = ?').bind(uid),
+      env.DB.prepare('SELECT id, name, platform, buy_in, hidden, left_league FROM roi_leagues WHERE user_id = ?').bind(uid),
       env.DB.prepare('SELECT league_id, season, ext_id, dues, winnings, finish, auto_finish, auto_of FROM roi_seasons WHERE user_id = ?').bind(uid),
     ]);
     return res({ leagues: lg.results || [], seasons: ss.results || [] });
@@ -1054,11 +1054,13 @@ async function handleRoi(request, env) {
     const name     = String(l.name || '').trim().slice(0, 120) || 'Untitled league';
     const platform = l.platform === 'sleeper' || l.platform === 'espn' ? l.platform : null;
     stmts.push(env.DB.prepare(
-      `INSERT INTO roi_leagues (user_id, id, name, platform, buy_in, hidden, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      // left_league omitted (a page loaded before it existed) keeps what's stored
+      `INSERT INTO roi_leagues (user_id, id, name, platform, buy_in, hidden, updated_at, left_league)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, 0))
        ON CONFLICT(user_id, id) DO UPDATE SET name=excluded.name, platform=excluded.platform,
-         buy_in=excluded.buy_in, hidden=excluded.hidden, updated_at=excluded.updated_at`
-    ).bind(uid, id, name, platform, roiNum(l.buy_in), l.hidden ? 1 : 0, now));
+         buy_in=excluded.buy_in, hidden=excluded.hidden, updated_at=excluded.updated_at,
+         left_league=COALESCE(?8, roi_leagues.left_league)`
+    ).bind(uid, id, name, platform, roiNum(l.buy_in), l.hidden ? 1 : 0, now, l.left_league == null ? null : l.left_league ? 1 : 0));
   }
   for (const s of (body.seasons || [])) {
     const lid = roiId(s?.league_id), yr = roiInt(s?.season);

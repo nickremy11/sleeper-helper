@@ -4,6 +4,7 @@
 --   ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1;
 --   ALTER TABLE users ADD COLUMN is_admin       INTEGER NOT NULL DEFAULT 0;
 --   ALTER TABLE eliteffl_keeper_options ADD COLUMN espn_value INTEGER;
+--   ALTER TABLE roi_leagues ADD COLUMN left_league INTEGER NOT NULL DEFAULT 0;
 -- New registrations explicitly insert email_verified = 0 until the OTP is confirmed.
 CREATE TABLE IF NOT EXISTS users (
   id            TEXT PRIMARY KEY,
@@ -104,6 +105,7 @@ CREATE TABLE IF NOT EXISTS roi_leagues (
   buy_in     REAL,               -- the league's usual price, shown beside the name
   hidden     INTEGER NOT NULL DEFAULT 0,   -- 1 = left out of every total
   updated_at INTEGER NOT NULL DEFAULT 0,
+  left_league INTEGER NOT NULL DEFAULT 0,  -- 1 = I'm no longer in it; still counted, listed last
   PRIMARY KEY (user_id, id)
 );
 
