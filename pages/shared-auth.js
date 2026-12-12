@@ -302,12 +302,25 @@
   }
 
   async function _authPost(url, body) {
-    var r = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify(body),
-    });
+    var r;
+    try {
+      r = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(body),
+      });
+    } catch (_) {
+      // No response at all. The WAF's leaked-password block (a bare 403 with no
+      // CORS headers) lands here too: the browser hides it and throws
+      // "Failed to fetch", so name that likeliest cause when a new password was sent.
+      var sendsPw = /\/auth\/(register|reset-password|change-password)$/.test(url || '');
+      var err = new Error(sendsPw
+        ? 'Could not complete that request. The most common cause is a password that appears in a public data breach: please choose a different, unique one. If that is not it, check your connection and try again.'
+        : 'Could not reach the server. Check your connection and try again.');
+      err.code = sendsPw ? 'network_or_leaked_password' : 'network';
+      throw err;
+    }
     return _readAuthResponse(r, url);
   }
 
