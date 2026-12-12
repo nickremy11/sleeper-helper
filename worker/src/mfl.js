@@ -63,7 +63,13 @@ async function mflFetch(env, url, { cookie, method = 'GET', body } = {}) {
     let r;
     for (let attempt = 0; ; attempt++) {
       r = await fetch(u, { method, headers, body, redirect: 'manual' });
-      if (!MFL_TRANSIENT.has(r.status) || attempt >= 2) break;
+      if (!MFL_TRANSIENT.has(r.status)) break;
+      // Leave a trail for MFL / Cloudflare support: their cf-ray names the failing hop.
+      // Host + path only — never the query, body or cookie.
+      const at = new URL(u);
+      console.warn('[mfl] upstream', r.status, `${at.hostname}${at.pathname}`, 'attempt', attempt + 1,
+        'cf-ray', r.headers.get('cf-ray') || '-', 'server', r.headers.get('server') || '-');
+      if (attempt >= 2) break;
       await new Promise(res => setTimeout(res, 400 * (attempt + 1)));
     }
     if (r.status >= 300 && r.status < 400) {
