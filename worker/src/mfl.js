@@ -34,6 +34,7 @@ import {
 } from './mfl-shape.js';
 
 const API_HOST = 'https://api.myfantasyleague.com';
+const MFL_TRANSIENT = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 527]);
 const TTL = {
   transactions: 1800, transactionsPast: 30 * 86400,
   league: 6 * 3600, rules: 6 * 3600, playoffBrackets: 6 * 3600, playoffBracket: 600, futureDraftPicks: 1800,
@@ -56,7 +57,15 @@ async function mflFetch(env, url, { cookie, method = 'GET', body } = {}) {
     const headers = { 'User-Agent': mflUserAgent(env), Accept: 'application/json' };
     if (cookie) headers.Cookie = `MFL_USER_ID=${encodeURIComponent(cookie)}`;
     if (body) headers['Content-Type'] = 'application/x-www-form-urlencoded';
-    const r = await fetch(u, { method, headers, body, redirect: 'manual' });
+    // MFL sits behind Cloudflare, and its edge occasionally answers 52x (525 = SSL
+    // handshake with its origin failed) or 502-504 for a moment. Login and exports
+    // are safe to repeat, so retry those briefly before giving up.
+    let r;
+    for (let attempt = 0; ; attempt++) {
+      r = await fetch(u, { method, headers, body, redirect: 'manual' });
+      if (!MFL_TRANSIENT.has(r.status) || attempt >= 2) break;
+      await new Promise(res => setTimeout(res, 400 * (attempt + 1)));
+    }
     if (r.status >= 300 && r.status < 400) {
       const loc = r.headers.get('Location');
       if (!loc) throw new MflError('MFL redirect without a location');
@@ -66,6 +75,7 @@ async function mflFetch(env, url, { cookie, method = 'GET', body } = {}) {
       continue;
     }
     if (r.status === 429) throw new MflError('MFL is rate-limiting us — try again in a minute', 429);
+    if (MFL_TRANSIENT.has(r.status)) throw new MflError(`MyFantasyLeague isn't responding right now (error ${r.status}). Try again in a few minutes.`, 503);
     if (!r.ok) throw new MflError(`MFL ${r.status}`);
     return { res: r, url: u };
   }
