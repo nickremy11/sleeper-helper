@@ -41,7 +41,7 @@
     .az-table-header {
       display: grid; align-items: center;
       background: var(--brown-dark); border: 1px solid var(--brown-mid); border-radius: 3px 3px 0 0;
-      padding: 8px 14px; min-width: 800px;
+      padding: 8px 14px; min-width: 940px;
     }
     .az-th-team {
       font-family: var(--font-display), serif; font-size: 0.62rem; letter-spacing: 0.18em;
@@ -56,7 +56,7 @@
     .az-th-active { color: var(--gold-light) !important; }
 
     /* ── Cards ── */
-    .az-cards { display: flex; flex-direction: column; min-width: 800px; }
+    .az-cards { display: flex; flex-direction: column; min-width: 940px; }
     details.az-card {
       background: var(--brown-dark); border: 1px solid var(--brown-mid);
       border-top: none; overflow: hidden;
@@ -515,15 +515,55 @@
   // (still available by expanding a card) so the team name is fully readable
   // without horizontal scrolling.
   function azNarrow() {
-    return window.matchMedia('(max-width: 640px)').matches;
+    return window.matchMedia('(max-width: 640px)').matches && !azLandscapePhone();
+  }
+  // A phone on its side: the full desktop table, shrunk to fit the screen width.
+  function azLandscapePhone() {
+    return window.matchMedia('(orientation: landscape) and (max-height: 500px)').matches;
+  }
+  function azFit() {
+    const w = document.querySelector('.az-table-wrap');
+    if (!w) return;
+    const k = azLandscapePhone() ? Math.min(1, (window.innerWidth - 24) / 960) : 1;
+    w.style.zoom = k < 1 ? k.toFixed(3) : '';
+  }
+
+  // ── Mobile columns follow the season ─────────────────────────────────────────
+  // Phone shows Team + two columns. Which two depends on where the league is:
+  //   early season  → Overall, Playoff odds
+  //   stretch run   → Playoff odds, Playoff Power   (the 5 weeks before the playoffs)
+  //   fantasy playoffs → Overall, Playoff Power
+  //   offseason     → Overall, Playoff odds (empty until Sleeper posts the new schedule)
+  // Redraft leagues have no Overall, so Record stands in; no Power → Record too.
+  const AZ_MOBILE_W = { record: 56, overall: 52, chances: 108, power: 78 };
+  function azPhase() {
+    const i = window._azSeasonInfo;
+    if (!i || i.type !== 'regular' || !i.week) return 'off';
+    if (i.poEnd && i.week > i.poEnd) return 'off';
+    if (i.poStart && i.week >= i.poStart) return 'playoffs';
+    if (i.poStart && i.week >= i.poStart - 5) return 'stretch';
+    return 'early';
+  }
+  function azMobileKeys() {
+    const want = { early: ['overall', 'chances'], stretch: ['chances', 'power'],
+                   playoffs: ['overall', 'power'], off: ['overall', 'chances'] }[azPhase()];
+    const keys = [];
+    for (let k of want) {
+      if (k === 'overall' && !isDynasty) k = 'record';
+      if (k === 'power' && !hasPower) k = 'record';
+      if (!keys.includes(k)) keys.push(k);
+    }
+    // a duplicate collapsed above — top the pair back up
+    for (const k of ['chances', 'record']) if (keys.length < 2 && !keys.includes(k)) keys.push(k);
+    return keys;
   }
 
   // Column layout — same grid template applied to header and every card row.
   // Rebuilt after hasIDP is known. Includes:
   // team | record | all-play | [overall] | QB | RB | WR | TE | [DL] | [draft] | playoff | chevron
   function gridTpl() {
-    if (azNarrow()) return `minmax(0,1fr) 52px 112px 18px`;  // team | record | playoff (+ power line) | chevron
-    return `minmax(0,1fr) 56px 62px${isDynasty ? ' 68px' : ''} 58px 58px 58px 58px${hasIDP ? ' 74px' : ''}${isDynasty ? ' 64px' : ''} 140px${hasPower ? ' 72px' : ''} 22px`;
+    if (azNarrow()) return `minmax(0,1fr) ${azMobileKeys().map(k => AZ_MOBILE_W[k] || 70).map(w => w + 'px').join(' ')} 18px`;
+    return `minmax(0,1fr) 56px 62px 66px 66px${isDynasty ? ' 68px' : ''} 58px 58px 58px 58px${hasIDP ? ' 74px' : ''}${isDynasty ? ' 64px' : ''} 140px${hasPower ? ' 72px' : ''} 22px`;
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -546,6 +586,8 @@
     const keys = [
       { key: 'record',  label: 'Record'   },
       { key: 'allplay', label: 'All-Play' },
+      { key: 'pf',      label: 'PF'       },
+      { key: 'maxpf',   label: 'Max PF'   },
     ];
     if (isDynasty) keys.push({ key: 'overall', label: 'Overall' });
     keys.push(
@@ -1124,6 +1166,13 @@
       }
     }
 
+    {
+      const _pw = playoffWeeksFor({ start: playoffWeekStart, playoffTeams,
+        roundType: leagueRes?.settings?.playoff_round_type ?? 0 });
+      window._azSeasonInfo = { type: nflRes?.season_type, week: nflRes?.week,
+        poStart: isBigPool ? null : isPointsOnly ? null : playoffWeekStart,
+        poEnd: _pw.length ? _pw[_pw.length - 1] : null, regWeeks: regularSeasonWeeks };
+    }
     if (!isBigPool && !isPointsOnly) {
       await azPlayoffPower(teams, {
         weeks: playoffWeeksFor({ start: playoffWeekStart, playoffTeams,
@@ -1403,6 +1452,10 @@
     {
       const ss = espnRes?.settings?.scheduleSettings || {};
       const regWeeks = ss.matchupPeriodCount ?? 14;
+      const _pw = playoffWeeksFor({ start: regWeeks + 1, playoffTeams: ss.playoffTeamCount ?? playoffTeams,
+        roundType: (ss.playoffMatchupPeriodLength ?? 1) > 1 ? 2 : 0 });
+      window._azSeasonInfo = { type: nflRes?.season_type, week: nflRes?.week,
+        poStart: regWeeks + 1, poEnd: _pw.length ? _pw[_pw.length - 1] : null, regWeeks };
       await azPlayoffPower(teams, {
         weeks: playoffWeeksFor({ start: regWeeks + 1, playoffTeams: ss.playoffTeamCount ?? playoffTeams,
           roundType: (ss.playoffMatchupPeriodLength ?? 1) > 1 ? 2 : 0 }),
@@ -1637,7 +1690,7 @@
     const sortableKeys = new Set(SORT_KEYS.map(s => s.key));
     // Narrow layout only shows Record + Playoff columns — fall back to a
     // sortable one if the active sort is a now-hidden column.
-    if (azNarrow() && !['record', 'chances'].includes(sortKey)) sortKey = 'chances';
+    if (azNarrow() && !azMobileKeys().includes(sortKey)) sortKey = azMobileKeys()[0];
     // Records sort by win percentage so a team that's played fewer weeks (a
     // pending game, a league mid-week) isn't ranked above one with more wins.
     const winPct = (w, l, ti) => {
@@ -1651,6 +1704,8 @@
       key === 'power'     ? (t.ppScore ?? -1)      :
       key === 'record'    ? winPct(t.wins, t.losses, t.ties) :
       key === 'allplay'   ? winPct(t.apW, t.apL, t.apT)      :
+      key === 'pf'        ? (t.fpts || -1)                   :
+      key === 'maxpf'     ? (t.maxPf || -1)                  :
       (t.posValues[key] ?? 0);
 
     const sorted = [...teams].sort((a, b) => sortDir * (valOf(sortKey)(b) - valOf(sortKey)(a)));
@@ -1674,14 +1729,19 @@
     // Column definitions (header + rank cells must match exactly)
     const posCols = ['QB','RB','WR','TE'];
     if (hasIDP) posCols.push('DL');
+    const ALL_COLS = {
+      record:  { key: 'record',  label: 'Rec' },
+      overall: { key: 'overall', label: 'Overall' },
+      chances: { key: 'chances', label: isBigPool ? 'Exp Rec' : isPointsOnly ? 'Points' : 'Playoff' },
+      power:   { key: 'power',   label: 'Playoff<br><span class="az-th-sub">power</span>' },
+    };
     const rankCols = azNarrow()
-      ? [
-          { key: 'record',  label: 'Rec' },
-          { key: 'chances', label: isBigPool ? 'Exp Rec' : isPointsOnly ? 'Points' : 'Playoff' },
-        ]
+      ? azMobileKeys().map(k => ALL_COLS[k])
       : [
           { key: 'record',  label: 'Rec' },
           { key: 'allplay', label: 'All<br><span class="az-th-sub">play</span>' },
+          { key: 'pf',      label: 'PF' },
+          { key: 'maxpf',   label: 'Max<br><span class="az-th-sub">PF</span>' },
           ...(isDynasty ? [{ key: 'overall', label: 'Overall' }] : []),
           ...posCols.map(p => ({ key: p, label: p === 'DL' ? 'DL/LB/DB' : p })),
           ...(isDynasty ? [{ key: 'draft', label: 'Draft' }] : []),
@@ -1720,6 +1780,12 @@
           // Only the wider All-Play numbers need the pct to be readable at a glance
           const sub = col.key === 'allplay' ? `<span class="az-rec-sub">${pct}</span>` : '';
           return `<div class="az-rank-cell"><span class="az-rec-val">${rec}</span>${sub}</div>`;
+        }
+        if (col.key === 'pf' || col.key === 'maxpf') {
+          const v = col.key === 'pf' ? team.fpts : team.maxPf;
+          if (!v) return `<div class="az-rank-cell"><span class="az-rec-val">—</span></div>`;
+          const sub = col.key === 'maxpf' && team.fpts ? `<span class="az-rec-sub">${Math.round(team.fpts / v * 100)}% used</span>` : '';
+          return `<div class="az-rank-cell"><span class="az-rec-val">${v.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</span>${sub}</div>`;
         }
         if (col.key === 'power') {
           if (team.ppScore == null) return `<div class="az-rank-cell"><span class="az-rec-val">—</span></div>`;
@@ -1763,7 +1829,7 @@
               lastLine = `<span class="az-bye-line ${lpCls}">${lp}% last</span>`;
             }
             // Narrow screens have no room for a Playoff Power column — it rides here.
-            const powerLine = azNarrow() && team.ppScore != null
+            const powerLine = azNarrow() && !azMobileKeys().includes('power') && team.ppScore != null
               ? `<span class="az-bye-line${team.ppRank ? '' : ' az-pp-dim'}">power ${team.ppScore}${team.ppRank ? ` · #${team.ppRank}/${team.ppOf}` : ''}</span>` : '';
             return `<div class="az-rank-cell az-playoff-cell">
               <span class="az-chances-badge" style="color:${color};font-weight:${weight};">${label}</span>
@@ -1921,6 +1987,7 @@
         <div class="az-cards">${cards}</div>
       </div>
     `;
+    azFit();
   }
 
   function setSort(key) {
@@ -1957,6 +2024,7 @@
   // browsers fire 'resize' on scroll as the URL bar hides — ignore those).
   let _azWasNarrow = azNarrow();
   window.addEventListener('resize', () => {
+    if (!_azRanksOpen) azFit();
     if (azNarrow() === _azWasNarrow) return;
     _azWasNarrow = azNarrow();
     // The ranks grid owns #content while it's open and re-allocates its own
