@@ -895,7 +895,22 @@ const LS_SORT_KEYS = {
   chances:   r => r.playoffOdds != null ? r.playoffOdds : (r.hasData ? -1 - r.standing / 1000 : null),
   // Teams out of the hunt (no rank) sit below every live one, by score
   power:     r => r.ppScore != null ? r.ppScore - (r.ppRank ? 0 : 1000) : null,
+  // Earliest pick first
+  projpick:  r => r.projPick ? -r.projPick.pick : null,
 };
+
+// Dynasty: where my team would pick in the rookie draft if it missed the playoffs —
+// non-playoff teams pick in inverse Max PF order, so it's my Max PF rank counted
+// from the bottom (lowest Max PF = 1.01). Ranked among every team in the league.
+// null when the league isn't dynasty or nobody has Max PF yet (preseason: all 0).
+function lsProjPick(lgId, d) {
+  if (!d || rsLeagueCategory(lgId) !== 'dynasty') return null;
+  const st = d.rosterStats || {};
+  const mine = st[d.myRosterId]?.maxPf;
+  const all = Object.values(st).map(s => s.maxPf || 0);
+  if (mine == null || !all.some(v => v > 0)) return null;
+  return { pick: 1 + all.filter(v => v < mine).length, of: all.length, maxPf: mine };
+}
 
 function lsSortRows(rows) {
   if (!LS.sortCol) return rows;   // already in S.leagues (Sleeper) order
@@ -1221,6 +1236,7 @@ function lsDrawTable() {
       playoffOdds:     d?.playoffOdds,
       byeOdds:         d?.byeOdds,
       playoffOddsError: d?.playoffOddsError,
+      projPick:   lsProjPick(lg.league_id, d),
       ppScore:    d?.ppScore ?? null,
       ppPpw:      d?.ppPpw ?? null,
       ppRank:     d?.ppRank ?? null,
@@ -1256,7 +1272,9 @@ function lsDrawTable() {
     { key: 'allplay',   lbl: 'All-Play'       },
     { key: 'chances',   lbl: 'Playoff Chances'},
     { key: 'power',     lbl: 'Playoff Power'  },
+    ...(rows.some(r => r.projPick) ? [{ key: 'projpick', lbl: 'Pick if Missed' }] : []),
   ];
+  const showPick = cols.some(c => c.key === 'projpick');
 
   const thead = `<thead><tr><th class="ls-ct-th" title="Contending this season? Saved to your profile, read by Root For Me, the Scoreboard and Scout">Contending</th>${cols.map(c =>
     `<th class="${thCls(c.key)}" onclick="lsSort('${c.key}')">${c.lbl}${arr(c.key)}</th>`
@@ -1328,12 +1346,26 @@ function lsDrawTable() {
       }
     }
 
+    // Projected rookie pick if I miss the playoffs (dynasty only) — dimmed while
+    // I'm currently inside the playoff line, since it's the fallback then.
+    let pickCell = '';
+    if (showPick) {
+      const pp = row.projPick;
+      if (!pp) pickCell = '<td><span style="color:var(--brown-light);">—</span></td>';
+      else {
+        const lbl = `1.${String(pp.pick).padStart(2, '0')}`;
+        const inPo = row.hasData && row.standing <= row.playoffTeams;
+        const tip = `If you miss the playoffs: Max PF ${pp.maxPf.toLocaleString(undefined, { maximumFractionDigits: 1 })} is ${pp.pick === 1 ? 'the lowest' : `#${pp.pick} from the bottom`} of ${pp.of} teams, so non-playoff teams would pick you ${lbl} (inverse Max PF order)`;
+        pickCell = `<td title="${esc(tip)}"${inPo ? ' style="opacity:0.6;"' : ''}><span class="ls-odds-pct">${lbl}</span></td>`;
+      }
+    }
+
     // Contending checkbox: one league's pref, saved to the account (or this
     // browser signed out) and shared with Root For Me / the profile.
     const ctCell = `<td class="ls-ct-td"><input type="checkbox" class="ls-ct-check"${row.prefContender ? ' checked' : ''}
       aria-label="Contending in ${esc(row.name)}" title="${row.role ? (row.prefContender ? 'Contending' : 'Not contending') : 'Not set yet'}"
       onchange="lsSetContending(${jsArg(row.lgId)}, this.checked, this)" /></td>`;
-    return `<tr${row.prefContender ? ' class="ls-contender"' : ''}>${ctCell}${nameCell}${standingCell}${recordCell}${apCell}${chancesCell}${powerCell}</tr>`;
+    return `<tr${row.prefContender ? ' class="ls-contender"' : ''}>${ctCell}${nameCell}${standingCell}${recordCell}${apCell}${chancesCell}${powerCell}${pickCell}</tr>`;
   }).join('')}</tbody>`;
 
   const filterBtns = `
