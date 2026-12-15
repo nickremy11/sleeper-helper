@@ -11,7 +11,7 @@ const pages = path.join(__dirname, '..', 'pages');
 const src = ['shared-core.js', 'shared-utils.js', 'league-engine.js'].map(f => fs.readFileSync(path.join(pages, f), 'utf8')).join('\n');
 const ctx = { console, URLSearchParams, location: { hostname: 'helper.ffhistorian.com' }, window: { addEventListener() {} } };
 vm.createContext(ctx);
-const E = vm.runInContext(`${src}\n;({ SLOT_ELIG, lineupImprove, optimalLineupAndSigma, pickOptimalLineup, bracketByeSlots, runSimulation, finalStandingOdds, playoffSeeds, sleeperMaxPf, ownedPicks, rosterOwnerNames, getPickValue, buildPickValueMap, fcTeMult, fcApplyTeMult, teSlotCount, ESPN_POS_MAP, crNormPos, normName, csvTable, espnMyTeam, espnSlotList, estimatePickSlots, bracketTitleOdds, bracketActiveRound, playoffRoundWeeks, bracketRosterIds, sleeperBracketSeeds })`, ctx);
+const E = vm.runInContext(`${src}\n;({ SLOT_ELIG, lineupImprove, optimalLineupAndSigma, pickOptimalLineup, bracketByeSlots, runSimulation, finalStandingOdds, playoffSeeds, sleeperMaxPf, ownedPicks, rosterOwnerNames, getPickValue, buildPickValueMap, fcTeMult, fcApplyTeMult, teSlotCount, ESPN_POS_MAP, crNormPos, normName, csvTable, espnMyTeam, espnSlotList, estimatePickSlots, bracketTitleOdds, bracketActiveRound, playoffRoundWeeks, bracketRosterIds, sleeperBracketSeeds, espnWinnersBracket })`, ctx);
 
 const plain = v => JSON.parse(JSON.stringify(v));
 
@@ -346,4 +346,40 @@ test('title odds: a re-seeding bracket keeps working as Sleeper fills it in', ()
   Object.assign(b[4], { t1: 4, t2: 6 });   // 5th-place game between losers
   const after = E.bracketTitleOdds(b, () => 0.5, E.sleeperBracketSeeds(b));
   for (const o of [before, after]) assert.deepStrictEqual(plain(o), { 1: 0.25, 2: 0.25, 3: 0.25, 5: 0.25 });
+});
+
+// ESPN schedule rows, as a real 6-team league lists them (team id = seed).
+const EG = (id, wk, h, a, winner = 'UNDECIDED', tier = 'WINNERS_BRACKET') =>
+  ({ id, matchupPeriodId: wk, playoffTierType: tier, home: { teamId: h }, ...(a ? { away: { teamId: a } } : {}), winner });
+const E6 = (w1 = 'UNDECIDED', w2 = 'UNDECIDED') => [EG(1, 15, 1), EG(2, 15, 4, 5, w1), EG(3, 15, 3, 6, w2), EG(4, 15, 2), EG(5, 15, 8, 7, 'HOME', 'LOSERS_CONSOLATION_LADDER')];
+const espnOdds = (schedule, reseed, pWin = () => 0.5, regWeeks = 14, playoffTeams = 6, seedOf) => {
+  const b = E.espnWinnersBracket({ schedule, regWeeks, playoffTeams, reseed, seedOf });
+  return plain(E.bracketTitleOdds(b.bracket, pWin, b.seeds));
+};
+const round2 = (schedule, reseed) => {
+  const met = new Set();
+  espnOdds(schedule, reseed, (a, b, r) => { if (r === 2) met.add([a, b].sort().join('v')); return 0.5; });
+  return [...met].sort();
+};
+
+test('ESPN bracket: byes, fixed v re-seeded round 2', () => {
+  assert.strictEqual(E.espnWinnersBracket({ schedule: [], regWeeks: 14, playoffTeams: 6 }), null);
+  for (const rs of [true, false]) assert.deepStrictEqual(espnOdds(E6(), rs), { 1: 0.25, 2: 0.25, 3: 0.125, 4: 0.125, 5: 0.125, 6: 0.125 });
+  assert.deepStrictEqual(round2(E6('HOME', 'AWAY'), true), ['1v6', '2v4']);
+  assert.deepStrictEqual(round2(E6('HOME', 'AWAY'), false), ['1v4', '2v6']);
+});
+
+test('ESPN bracket: later rounds as ESPN lists them, and a decided title', () => {
+  const s = [...E6('HOME', 'AWAY'), EG(6, 16, 1, 6, 'AWAY'), EG(7, 16, 2, 4), EG(8, 16, 3, 5, 'AWAY', 'WINNERS_CONSOLATION_LADDER')];
+  for (const rs of [true, false]) assert.deepStrictEqual(espnOdds(s, rs), { 2: 0.25, 4: 0.25, 6: 0.5 });
+  const done = s.map(g => (g.id === 7 ? { ...g, winner: 'AWAY' } : g)).concat(EG(9, 17, 4, 6, 'AWAY'));
+  for (const rs of [true, false]) assert.deepStrictEqual(espnOdds(done, rs), { 6: 1 });
+});
+
+test('ESPN bracket: 4 and 8 teams, fixed', () => {
+  assert.deepStrictEqual(espnOdds([EG(1, 16, 1, 4), EG(2, 16, 2, 3, 'AWAY')], false, () => 0.5, 15, 4, { 1: 1, 2: 2, 3: 3, 4: 4 }), { 1: 0.25, 3: 0.5, 4: 0.25 });
+  const seedOf = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map(i => [i, i]));
+  const s = [EG(1, 15, 1, 8, 'HOME'), EG(2, 15, 4, 5, 'HOME'), EG(3, 15, 3, 6, 'HOME'), EG(4, 15, 2, 7, 'HOME')];
+  const b = E.espnWinnersBracket({ schedule: s, regWeeks: 14, playoffTeams: 8, seedOf });
+  assert.deepStrictEqual(plain(b.bracket.filter(m => m.r === 2).map(m => [m.t1, m.t2])), [[1, 4], [2, 3]]);
 });

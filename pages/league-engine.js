@@ -793,3 +793,62 @@ function playoffRoundWeeks({ start, playoffTeams, roundType = 0 }) {
   }
   return out;
 }
+
+// ESPN's playoffs in Sleeper's winners_bracket shape → {bracket, seeds (best
+// first)}, or null before the bracket exists. ESPN keeps playoff games in the
+// season schedule: title-path games are playoffTierType WINNERS_BRACKET, a bye is
+// one with no away team, and a later round appears only once it's set — so the
+// rounds still to come are linked here for a fixed bracket (1 v 8/4 v 5 halves),
+// or left open for reseedTitleOdds when the league re-seeds.
+// seedOf: {teamId: playoffSeed}.
+function espnWinnersBracket({ schedule, regWeeks, playoffTeams, seedOf = {}, reseed = false }) {
+  const W = (schedule || []).filter(g => g.playoffTierType === 'WINNERS_BRACKET' && g.matchupPeriodId > regWeeks && g.home)
+    .sort((a, b) => a.matchupPeriodId - b.matchupPeriodId || a.id - b.id);
+  const first = W.filter(g => g.matchupPeriodId === regWeeks + 1);
+  if (!first.length) return null;
+  const ids = first.flatMap(g => [g.home.teamId, g.away?.teamId]).filter(x => x != null);
+  const n = ids.length;
+  const rounds = Math.max(1, Math.ceil(Math.log2(Math.max(2, n, playoffTeams || 0))));
+  // ESPN's playoffSeed can move after the bracket is drawn; a 6-team bracket's
+  // order (bye, 4v5, 3v6, bye) is what was actually played.
+  const six = n === 6 && first.length === 4 && !first[0].away && first[1].away && first[2].away && !first[3].away;
+  const seeds = six
+    ? [first[0].home, first[3].home, first[2].home, first[1].home, first[1].away, first[2].away].map(t => t.teamId)
+    : [...ids].sort((a, b) => (seedOf[a] || 99) - (seedOf[b] || 99));
+  const rows = [];
+  let m = 0;
+  const add = row => { row.m = ++m; if (row.r === rounds) row.p = 1; rows.push(row); return row; };
+  const real = (g, r) => {
+    const t1 = g.home.teamId, t2 = g.away.teamId;
+    const w = g.winner === 'HOME' ? t1 : g.winner === 'AWAY' ? t2 : null;
+    return add({ r, t1, t2, w, l: w == null ? null : w === t1 ? t2 : t1 });
+  };
+  // slots[i] = who comes out of line i+1 of the bracket: {team} (bye) or {row}
+  const half = 2 ** (rounds - 1);
+  let slots = Array.from({ length: half }, () => null);
+  for (const g of first) {
+    const best = Math.min(...[g.home.teamId, g.away?.teamId].filter(x => x != null).map(t => seeds.indexOf(t)));
+    slots[best] = g.away ? { row: real(g, 1) } : { team: g.home.teamId };
+  }
+  const from = s => (s?.team != null ? { t: s.team } : s?.row ? { t: s.row.w, f: { w: s.row.m } } : { t: null });
+  for (let r = 2; r <= rounds; r++) {
+    const set = W.filter(g => g.matchupPeriodId === regWeeks + r && g.away);
+    const size = 2 ** (rounds - r), next = [];
+    if (set.length === size) {
+      const made = set.map(g => real(g, r));
+      // Keep each game on its line: the one holding the best seed first
+      made.sort((a, b) => Math.min(seeds.indexOf(a.t1), seeds.indexOf(a.t2)) - Math.min(seeds.indexOf(b.t1), seeds.indexOf(b.t2)));
+      next.push(...made.map(row => ({ row })));
+    } else {
+      for (let i = 0; i < size; i++) {
+        const a = from(slots[i]), b = from(slots[slots.length - 1 - i]);
+        const row = { r, t1: null, t2: null, w: null, l: null };
+        if (reseed) { if (r === 2 && slots[i]?.team != null) row.t1 = slots[i].team; }
+        else Object.assign(row, { t1: a.t, t2: b.t }, a.f ? { t1_from: a.f } : {}, b.f ? { t2_from: b.f } : {});
+        next.push({ row: add(row) });
+      }
+    }
+    slots = next;
+  }
+  return { bracket: rows, seeds };
+}
