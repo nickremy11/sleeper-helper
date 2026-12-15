@@ -678,7 +678,11 @@ function bracketActiveRound(bracket) {
 // that round). Decided games are certain; later games take the winners (and,
 // via {l: m}, losers) of the games feeding them, weighted by how likely each is.
 // → {rid: p} (eliminated teams absent), or null with no usable bracket.
-function bracketTitleOdds(bracket, pWin) {
+//
+// A RE-SEEDING league (Sleeper playoff_seed_type 1) publishes no links into the
+// next round — who plays whom depends on who's left — so those go through
+// reseedTitleOdds, which needs `seeds` (roster ids, best first).
+function bracketTitleOdds(bracket, pWin, seeds) {
   const ms = (bracket || []).filter(m => m && m.r != null && m.m != null);
   if (!ms.length) return null;
   const byId = new Map(ms.map(m => [m.m, m]));
@@ -713,8 +717,66 @@ function bracketTitleOdds(bracket, pWin) {
     memo.set(id, res);
     return res;
   }
-  const last = ms.find(m => m.p === 1) || ms.reduce((a, m) => (m.r > a.r ? m : a), ms[0]);
-  return outcome(last.m)?.w || null;
+  const finals = ms.filter(m => m.p === 1);
+  const linked = finals.length === 1 ? outcome(finals[0].m)?.w : null;
+  return linked || reseedTitleOdds(ms, pWin, seeds);
+}
+
+// Title odds by following who is left: each round plays the games already set
+// between two surviving teams, and once none are, pairs best seed v worst.
+function reseedTitleOdds(ms, pWin, seeds) {
+  if (!seeds?.length) return null;
+  const order = seeds.map(Number);
+  const teams = [...new Set([...bracketRosterIds(ms), ...order])];
+  const rank = id => { const i = order.indexOf(id); return i < 0 ? order.length : i; };
+  let states = new Map([[teams.sort((a, b) => rank(a) - rank(b)).join(), 1]]);
+  for (let r = 1; r <= 6 && [...states.keys()].some(k => k.includes(',')); r++) {
+    const next = new Map();
+    for (const [key, prob] of states) {
+      const left = key.split(',').map(Number);
+      if (left.length === 1) { next.set(key, (next.get(key) || 0) + prob); continue; }
+      let games = ms.filter(m => m.r === r && left.includes(Number(m.t1)) && left.includes(Number(m.t2)))
+        .map(m => ({ a: Number(m.t1), b: Number(m.t2), w: m.w != null ? Number(m.w) : null }));
+      if (!games.length) {
+        if (r === 1) return null;
+        games = Array.from({ length: left.length >> 1 }, (_, i) => ({ a: left[i], b: left[left.length - 1 - i], w: null }));
+      }
+      let outs = [[new Set(), prob]];   // [losers, probability]
+      for (const g of games) {
+        const p = g.w != null ? (g.w === g.a ? 1 : 0) : pWin(g.a, g.b, r);
+        outs = outs.flatMap(([lost, q]) => [[new Set([...lost, g.b]), q * p], [new Set([...lost, g.a]), q * (1 - p)]]).filter(o => o[1] > 0);
+      }
+      for (const [lost, q] of outs) {
+        const k = left.filter(t => !lost.has(t)).join();
+        next.set(k, (next.get(k) || 0) + q);
+      }
+    }
+    states = next;
+  }
+  const out = {};
+  for (const [k, q] of states) { if (k.includes(',')) return null; out[k] = q; }
+  return out;
+}
+
+// Seeds (best first) read off where Sleeper puts each team in the bracket, which
+// already accounts for division winners and commissioner overrides. Layout checked
+// against 74 real leagues. null for a size whose layout isn't known.
+const SLEEPER_BRACKET_SEEDS = {
+  6: [[4, 5], [6, 3], [1], [2]],
+  7: [[4, 5], [2, 7], [3, 6], [1]],
+  8: [[1, 8], [4, 5], [3, 6], [2, 7]],
+};
+function sleeperBracketSeeds(bracket) {
+  const ids = bracketRosterIds(bracket), lay = SLEEPER_BRACKET_SEEDS[ids.size];
+  if (!lay) return null;
+  const out = [];
+  const ms = [...bracket].sort((a, b) => a.m - b.m);
+  lay.forEach((seeds, i) => {
+    const m = ms[i];
+    if (seeds.length === 2) { out[seeds[0] - 1] = m?.t1; out[seeds[1] - 1] = m?.t2; }
+    else out[seeds[0] - 1] = m?.t1;     // a bye: the fixed side of a round-2 game
+  });
+  return new Set(out.filter(x => x != null).map(Number)).size === ids.size ? out.map(Number) : null;
 }
 
 // NFL weeks each bracket round is played in (round 1 = index 0), from the league's

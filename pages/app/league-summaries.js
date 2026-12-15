@@ -1269,7 +1269,13 @@ function lsTitleOddsFor(lg, mode) {
     const sd = Math.sqrt(ra.sigma ** 2 + rb.sigma ** 2);
     return sd ? normCdf((ra.mu - rb.mu) / sd) : (ra.mu === rb.mu ? 0.5 : ra.mu > rb.mu ? 1 : 0);
   };
-  const odds = bracketTitleOdds(bracket, pWin);
+  // Seeds only matter when the bracket re-seeds. Sleeper's layout gives them;
+  // elsewhere, record then points.
+  const byRecord = Object.entries(d.rosterStats || {})
+    .sort(([, a], [, b]) => (b.wins || 0) - (a.wins || 0) || (b.fpts || 0) - (a.fpts || 0))
+    .slice(0, d.playoffTeams).map(([rid]) => Number(rid));
+  const seeds = ((!lg.source || lg.source === 'sleeper') && sleeperBracketSeeds(bracket)) || byRecord;
+  const odds = bracketTitleOdds(bracket, pWin, seeds);
   if (!odds) return null;
   const p = odds[d.myRosterId] || 0;
   return { p, alive: p > 0, round: active };
@@ -1278,7 +1284,7 @@ function lsTitleOddsFor(lg, mode) {
 // {total, alive, of, best:[{name,p}], skipped, loading} for the leagues in scope.
 function lsTitleChase(leagues) {
   const mode = lsTitleMode();
-  const out = { mode, total: 0, alive: 0, of: 0, best: [], skipped: 0, started: 0, loading: false };
+  const out = { mode, total: 0, alive: 0, of: 0, best: [], skipped: 0, unread: 0, started: 0, loading: false };
   for (const lg of leagues) {
     const d = LS.leagueData[lg.league_id];
     if (lg.source === 'espn' && d) { out.skipped++; continue; }
@@ -1286,7 +1292,7 @@ function lsTitleChase(leagues) {
     out.started++;
     if (!LS.brackets?.[lg.league_id]) { out.loading = true; continue; }
     const r = lsTitleOddsFor(lg, mode);
-    if (!r) continue;
+    if (!r) { out.unread++; continue; }
     out.of++; out.total += r.p;
     if (r.alive) { out.alive++; out.best.push({ name: lg.name || 'Unnamed', p: r.p }); }
   }
@@ -1316,7 +1322,8 @@ function lsTitleHtml(tc) {
         </div>
       </div>`
     : `<div class="rc-sub">${tc.loading ? 'Reading the brackets…' : 'No bracket to read yet.'}</div>`;
-  const notes = [tc.skipped ? `${tc.skipped} ESPN league${tc.skipped === 1 ? '' : 's'} not counted (no bracket data).` : ''].filter(Boolean).join(' ');
+  const notes = [tc.skipped ? `${tc.skipped} ESPN league${tc.skipped === 1 ? '' : 's'} not counted (no bracket data).` : '',
+    tc.unread ? `${tc.unread} league${tc.unread === 1 ? '’s bracket' : 's’ brackets'} couldn’t be read and ${tc.unread === 1 ? 'is' : 'are'} not counted.` : ''].filter(Boolean).join(' ');
   return `<div class="rc-rule">Title Chase</div>
     ${body}
     <div class="rc-controls" style="margin-top:8px;">${pills}</div>

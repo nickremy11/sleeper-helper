@@ -11,7 +11,7 @@ const pages = path.join(__dirname, '..', 'pages');
 const src = ['shared-core.js', 'shared-utils.js', 'league-engine.js'].map(f => fs.readFileSync(path.join(pages, f), 'utf8')).join('\n');
 const ctx = { console, URLSearchParams, location: { hostname: 'helper.ffhistorian.com' }, window: { addEventListener() {} } };
 vm.createContext(ctx);
-const E = vm.runInContext(`${src}\n;({ SLOT_ELIG, lineupImprove, optimalLineupAndSigma, pickOptimalLineup, bracketByeSlots, runSimulation, finalStandingOdds, playoffSeeds, sleeperMaxPf, ownedPicks, rosterOwnerNames, getPickValue, buildPickValueMap, fcTeMult, fcApplyTeMult, teSlotCount, ESPN_POS_MAP, crNormPos, normName, csvTable, espnMyTeam, espnSlotList, estimatePickSlots, bracketTitleOdds, bracketActiveRound, playoffRoundWeeks, bracketRosterIds })`, ctx);
+const E = vm.runInContext(`${src}\n;({ SLOT_ELIG, lineupImprove, optimalLineupAndSigma, pickOptimalLineup, bracketByeSlots, runSimulation, finalStandingOdds, playoffSeeds, sleeperMaxPf, ownedPicks, rosterOwnerNames, getPickValue, buildPickValueMap, fcTeMult, fcApplyTeMult, teSlotCount, ESPN_POS_MAP, crNormPos, normName, csvTable, espnMyTeam, espnSlotList, estimatePickSlots, bracketTitleOdds, bracketActiveRound, playoffRoundWeeks, bracketRosterIds, sleeperBracketSeeds })`, ctx);
 
 const plain = v => JSON.parse(JSON.stringify(v));
 
@@ -317,4 +317,33 @@ test('round weeks follow playoff_round_type', () => {
   assert.deepStrictEqual(j(E.playoffRoundWeeks({ start: 15, playoffTeams: 6, roundType: 0 })), [[15], [16], [17]]);
   assert.deepStrictEqual(j(E.playoffRoundWeeks({ start: 15, playoffTeams: 6, roundType: 1 })), [[15], [16], [17, 18]]);
   assert.deepStrictEqual(j(E.playoffRoundWeeks({ start: 14, playoffTeams: 4, roundType: 2 })), [[14, 15], [16, 17]]);
+});
+
+// Sleeper's shape for a re-seeding league: no links into round 2.
+const RS6 = () => [
+  { r: 1, m: 1, t1: 4, t2: 5, w: null, l: null }, { r: 1, m: 2, t1: 6, t2: 3, w: null, l: null },
+  { r: 2, m: 3, t1: 1, t2: null, w: null, l: null }, { r: 2, m: 4, t1: 2, t2: null, w: null, l: null },
+  { r: 2, m: 5, t1: null, t2: null, w: null, l: null, p: 5 },
+  { r: 3, m: 6, t1: null, t2: null, t1_from: { w: 3 }, t2_from: { w: 4 }, w: null, l: null, p: 1 },
+];
+
+test('title odds: a re-seeding bracket pairs the best seed with the worst left', () => {
+  const seeds = E.sleeperBracketSeeds(RS6());
+  assert.deepStrictEqual(plain(seeds), [1, 2, 3, 4, 5, 6]);
+  const coin = E.bracketTitleOdds(RS6(), () => 0.5, seeds);
+  assert.deepStrictEqual([1, 2, 3, 4, 5, 6].map(i => coin[i]), [0.25, 0.25, 0.125, 0.125, 0.125, 0.125]);
+  // 6 always beats 3, so 1 must draw 6 in round 2, never 4 or 5.
+  const met = new Set();
+  E.bracketTitleOdds(RS6(), (a, b, r) => { if (r === 2 && (a === 1 || b === 1)) met.add(a === 1 ? b : a); return a === 6 ? 1 : b === 6 ? 0 : 0.5; }, seeds);
+  assert.deepStrictEqual([...met], [6]);
+});
+
+test('title odds: a re-seeding bracket keeps working as Sleeper fills it in', () => {
+  const b = RS6();
+  Object.assign(b[0], { w: 5, l: 4 }); Object.assign(b[1], { w: 3, l: 6 });
+  const before = E.bracketTitleOdds(b, () => 0.5, E.sleeperBracketSeeds(b));
+  b[2].t2 = 5; b[3].t2 = 3;
+  Object.assign(b[4], { t1: 4, t2: 6 });   // 5th-place game between losers
+  const after = E.bracketTitleOdds(b, () => 0.5, E.sleeperBracketSeeds(b));
+  for (const o of [before, after]) assert.deepStrictEqual(plain(o), { 1: 0.25, 2: 0.25, 3: 0.25, 5: 0.25 });
 });
