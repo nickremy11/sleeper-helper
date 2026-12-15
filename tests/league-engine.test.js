@@ -11,7 +11,7 @@ const pages = path.join(__dirname, '..', 'pages');
 const src = ['shared-core.js', 'shared-utils.js', 'league-engine.js'].map(f => fs.readFileSync(path.join(pages, f), 'utf8')).join('\n');
 const ctx = { console, URLSearchParams, location: { hostname: 'helper.ffhistorian.com' }, window: { addEventListener() {} } };
 vm.createContext(ctx);
-const E = vm.runInContext(`${src}\n;({ SLOT_ELIG, lineupImprove, optimalLineupAndSigma, pickOptimalLineup, bracketByeSlots, runSimulation, finalStandingOdds, playoffSeeds, sleeperMaxPf, ownedPicks, rosterOwnerNames, getPickValue, buildPickValueMap, fcTeMult, fcApplyTeMult, teSlotCount, ESPN_POS_MAP, crNormPos, normName, csvTable, espnMyTeam, espnSlotList })`, ctx);
+const E = vm.runInContext(`${src}\n;({ SLOT_ELIG, lineupImprove, optimalLineupAndSigma, pickOptimalLineup, bracketByeSlots, runSimulation, finalStandingOdds, playoffSeeds, sleeperMaxPf, ownedPicks, rosterOwnerNames, getPickValue, buildPickValueMap, fcTeMult, fcApplyTeMult, teSlotCount, ESPN_POS_MAP, crNormPos, normName, csvTable, espnMyTeam, espnSlotList, estimatePickSlots, bracketTitleOdds, bracketActiveRound, playoffRoundWeeks, bracketRosterIds })`, ctx);
 
 const plain = v => JSON.parse(JSON.stringify(v));
 
@@ -265,4 +265,56 @@ test('lineupImprove slides a player to free his slot for a better bench player',
   E.lineupImprove(assign, bench, (p, k) => fits[p].includes(k), p => val[p]);
   assert.deepStrictEqual(assign, ['y', 'x']);
   assert.deepStrictEqual(bench, ['z']);
+});
+
+// 6-team bracket: 1 and 2 have byes; 3v6 and 4v5 in round 1.
+const BR = () => [
+  { r: 1, m: 1, t1: 3, t2: 6, w: null, l: null },
+  { r: 1, m: 2, t1: 4, t2: 5, w: null, l: null },
+  { r: 2, m: 3, t1: 1, t2_from: { w: 2 }, w: null, l: null },
+  { r: 2, m: 4, t1: 2, t2_from: { w: 1 }, w: null, l: null },
+  { r: 3, m: 5, t1_from: { w: 3 }, t2_from: { w: 4 }, w: null, l: null, p: 1 },
+  { r: 3, m: 6, t1_from: { l: 3 }, t2_from: { l: 4 }, w: null, l: null, p: 3 },
+];
+
+test('title odds: coin flips split a 6-team bracket the way byes imply', () => {
+  const o = E.bracketTitleOdds(BR(), () => 0.5);
+  assert.ok(Math.abs(o[1] - 0.25) < 1e-9 && Math.abs(o[2] - 0.25) < 1e-9);
+  assert.ok(Math.abs(o[3] - 0.125) < 1e-9 && Math.abs(o[6] - 0.125) < 1e-9);
+  assert.ok(Math.abs(Object.values(o).reduce((a, b) => a + b, 0) - 1) < 1e-9);
+});
+
+test('title odds: decided games are certain, eliminated teams drop out', () => {
+  const b = BR();
+  b[0].w = 3; b[0].l = 6; b[1].w = 5; b[1].l = 4;
+  const o = E.bracketTitleOdds(b, () => 0.5);
+  assert.strictEqual(o[6], undefined);
+  assert.strictEqual(o[4], undefined);
+  assert.ok(Math.abs(o[1] - 0.25) < 1e-9 && Math.abs(o[5] - 0.25) < 1e-9);
+  assert.strictEqual(E.bracketActiveRound(b), 2);
+  // A favourite moves the number
+  const fav = E.bracketTitleOdds(b, (a, c) => (a === 1 ? 0.8 : c === 1 ? 0.2 : 0.5));
+  assert.ok(fav[1] > 0.25);
+});
+
+test('pick slots: lowest Max PF picks first; playoff teams get none', () => {
+  const rs = [1, 2, 3, 4, 5, 6].map((id, i) => ({ roster_id: id, settings: { wins: 6 - i, fpts: 1000 - i, ppts: 1500 - i * 50 } }));
+  const r = E.estimatePickSlots({ rosters: rs, bracket: BR(), playoffTeams: 6 });
+  assert.strictEqual(r, null);   // everyone made it
+  const rs2 = rs.concat([7, 8].map((id, i) => ({ roster_id: id, settings: { wins: 0, fpts: 800, ppts: 1200 + i * 100 } })));
+  const r2 = E.estimatePickSlots({ rosters: rs2, bracket: BR() });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(r2.slots)), { 7: 1, 8: 2 });
+  // No bracket: falls back to the top N by record
+  const r3 = E.estimatePickSlots({ rosters: rs2, bracket: [], playoffTeams: 6 });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(r3.slots)), { 7: 1, 8: 2 });
+  // A roster with no Max PF → can't tell
+  rs2[6].settings.ppts = 0;
+  assert.strictEqual(E.estimatePickSlots({ rosters: rs2, bracket: BR() }), null);
+});
+
+test('round weeks follow playoff_round_type', () => {
+  const j = v => JSON.parse(JSON.stringify(v));
+  assert.deepStrictEqual(j(E.playoffRoundWeeks({ start: 15, playoffTeams: 6, roundType: 0 })), [[15], [16], [17]]);
+  assert.deepStrictEqual(j(E.playoffRoundWeeks({ start: 15, playoffTeams: 6, roundType: 1 })), [[15], [16], [17, 18]]);
+  assert.deepStrictEqual(j(E.playoffRoundWeeks({ start: 14, playoffTeams: 4, roundType: 2 })), [[14, 15], [16, 17]]);
 });

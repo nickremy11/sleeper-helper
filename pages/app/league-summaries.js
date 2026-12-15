@@ -337,7 +337,8 @@ function lsPlayoffPower(d, weeks, projByWeek, scoring, rosterPositions) {
   if (!rows.length) return null;
   const avg = rows.reduce((s, r) => s + r.weeks.reduce((a, w) => a + w.mu, 0), 0) / (rows.length * weeks.length);
   if (avg < 20) return null;
-  return { weeks, scores: playoffPowerScores(rows) };
+  // rows ({rid, weeks:[{mu, sigma}]}) ride along: the Recap's title odds read them.
+  return { weeks, scores: playoffPowerScores(rows), rows };
 }
 
 // My score, plus a rank among teams still alive (odds ≥ PP_ALIVE_MIN; no odds
@@ -363,7 +364,9 @@ function lsApplyPower(d, power) {
 function lsPowerMissing() {
   return S.leagues.some(lg => {
     const d = LS.leagueData[lg.league_id];
-    if (!d || lsIsGuillotine(lg.league_id) || d.pp !== undefined) return false;
+    if (!d || lsIsGuillotine(lg.league_id)) return false;
+    // An entry cached before rows were kept has a score but nothing to project titles from.
+    if (d.pp !== undefined && !(d.pp && !d.pp.rows)) return false;
     return lsPlayoffWeeks(lg, d, S.leagueDetails[lg.league_id]).length > 0;
   });
 }
@@ -487,7 +490,7 @@ async function lsSimulateAllLeagues() {
         // (e.g. the ESPN backfill re-running for just the late leagues). A
         // cache entry from before Playoff Power existed gets just the power added.
         const cached = LS._oddsUseCache ? lsReadOddsCache(lg, d, detail) : null;
-        if (cached && cached.power !== undefined) { lsApplyOdds(d, cached); return; }
+        if (cached && cached.power !== undefined && !(cached.power && !cached.power.rows && ppWeeks.length)) { lsApplyOdds(d, cached); return; }
         power = lsPlayoffPower(d, ppWeeks, projectionsByWeek, scoringSettings, rosterPositions);
         if (cached) {
           lsApplyOdds(d, { ...cached, power });
@@ -1056,7 +1059,7 @@ function lsRecapTally(leagues, week, cumulative, snaps) {
 // ONE card: the headline once, the week and the season side by side, then the
 // outlook in a single row underneath. The outlook used to sit in both halves,
 // but it's the same snapshot either way (`snaps[W]`), so it is read off `cum`.
-function lsRecapCard(wk, cum, { W, scope, oddsNote }) {
+function lsRecapCard(wk, cum, { W, scope, oddsNote, titleHtml = '' }) {
   const kicker = `Week ${W} Dispatch · Season Ledger`;
   if (!cum.n) {
     return `<div class="rc-card">
@@ -1145,7 +1148,140 @@ function lsRecapCard(wk, cum, { W, scope, oddsNote }) {
       ${meter('Last in Max PF &gt; 30%', cum.last, 'the rebuilder watch', true)}
     </div>
     ${oddsNote ? `<div class="rc-foot">${oddsNote}</div>` : ''}
+    ${titleHtml}
   </div>`;
+}
+
+
+// ── Expected championships (Weekly Recap → Title Chase) ─────────────────────
+// Once a league's bracket is live, my title odds come from walking its
+// winners_bracket (bracketTitleOdds, league-engine.js). Three ways to price a game:
+//   coin   — every game a coin flip
+//   active — projections for the round being played, coin flips after it
+//   proj   — projections for every round (a team's playoff-week lineup)
+// A projection is each roster's optimal lineup for the round's week(s) (the rows
+// Playoff Power already builds, `d.pp.rows`), as a normal margin. It ignores points
+// already scored this week. Needs the bracket, so Sleeper, MFL and Yahoo leagues;
+// ESPN leagues aren't read (its schedule doesn't carry the bracket's links) and
+// points-only / big-pool leagues have no bracket.
+const LS_TITLE_MODES = [['coin', '50/50 every game'], ['active', 'Projections now, then 50/50'], ['proj', 'Projections throughout']];
+const LS_BRACKET_TTL = 3 * 60 * 1000;
+
+function lsTitleMode() {
+  if (LS.titleMode) return LS.titleMode;
+  let m = null; try { m = localStorage.getItem('ls_title_mode'); } catch (_) {}
+  return (LS.titleMode = LS_TITLE_MODES.some(x => x[0] === m) ? m : 'active');
+}
+function lsSetTitleMode(m) {
+  LS.titleMode = m;
+  try { localStorage.setItem('ls_title_mode', m); } catch (_) {}
+  lsDrawTable();
+}
+
+// Has this league's bracket started? (Sleeper's `leg` flips ahead of display_week.)
+function lsPlayoffsOn(lg, d, detail) {
+  if (lg.source === 'espn' || !d || !detail) return false;
+  if (POINTS_ONLY_LEAGUES.has(lg.league_id) || LS_BIG_POOL_LEAGUES.has(lg.league_id)) return false;
+  const start = detail.settings?.playoff_week_start;
+  const st = S.nflState || {};
+  return !!start && ['regular', 'post'].includes(st.season_type) && Math.max(Number(st.leg) || 0, Number(st.week) || 0) >= start;
+}
+
+// Reads every started league's bracket (kept 3 min); redraws once when done.
+async function lsLoadBrackets() {
+  if (LS.bracketsLoading) return;
+  const todo = S.leagues.filter(lg => !lsIsGuillotine(lg.league_id) && lsPlayoffsOn(lg, LS.leagueData[lg.league_id], S.leagueDetails[lg.league_id])
+    && !(LS.brackets?.[lg.league_id] && Date.now() - LS.brackets[lg.league_id].at < LS_BRACKET_TTL));
+  if (!todo.length) return;
+  LS.bracketsLoading = true;
+  LS.brackets = LS.brackets || {};
+  await Promise.allSettled(todo.map(async lg => {
+    let data = [];
+    try { const r = await api('/league/' + lg.league_id + '/winners_bracket'); if (Array.isArray(r)) data = r; } catch (_) {}
+    LS.brackets[lg.league_id] = { at: Date.now(), data };
+  }));
+  LS.bracketsLoading = false;
+  lsDrawTable();
+}
+
+// My title odds in one league → {p, alive, round} or null (no bracket to read).
+function lsTitleOddsFor(lg, mode) {
+  const d = LS.leagueData[lg.league_id], detail = S.leagueDetails[lg.league_id];
+  const bracket = LS.brackets?.[lg.league_id]?.data;
+  if (!d || !bracket || bracketRosterIds(bracket).size < 2 || d.myRosterId == null) return null;
+  const roundWeeks = playoffRoundWeeks({ start: detail?.settings?.playoff_week_start, playoffTeams: d.playoffTeams,
+    roundType: detail?.settings?.playoff_round_type ?? 0 });
+  const active = bracketActiveRound(bracket);
+  const rate = (rid, round) => {
+    const rows = d.pp?.rows, wk = d.pp?.weeks;
+    const row = rows?.find(r => Number(r.rid) === Number(rid));
+    if (!row || !wk || !roundWeeks[round - 1]) return null;
+    let mu = 0, v = 0, n = 0;
+    for (const w of roundWeeks[round - 1]) {
+      const i = wk.indexOf(w);
+      if (i >= 0 && row.weeks[i]) { mu += row.weeks[i].mu; v += row.weeks[i].sigma ** 2; n++; }
+    }
+    return n ? { mu, sigma: Math.sqrt(v) } : null;
+  };
+  const pWin = (a, b, round) => {
+    if (mode === 'coin' || (mode === 'active' && round !== active)) return 0.5;
+    const ra = rate(a, round), rb = rate(b, round);
+    if (!ra || !rb) return 0.5;
+    const sd = Math.sqrt(ra.sigma ** 2 + rb.sigma ** 2);
+    return sd ? normCdf((ra.mu - rb.mu) / sd) : (ra.mu === rb.mu ? 0.5 : ra.mu > rb.mu ? 1 : 0);
+  };
+  const odds = bracketTitleOdds(bracket, pWin);
+  if (!odds) return null;
+  const p = odds[d.myRosterId] || 0;
+  return { p, alive: p > 0, round: active };
+}
+
+// {total, alive, of, best:[{name,p}], skipped, loading} for the leagues in scope.
+function lsTitleChase(leagues) {
+  const mode = lsTitleMode();
+  const out = { mode, total: 0, alive: 0, of: 0, best: [], skipped: 0, started: 0, loading: false };
+  for (const lg of leagues) {
+    const d = LS.leagueData[lg.league_id];
+    if (lg.source === 'espn' && d) { out.skipped++; continue; }
+    if (!lsPlayoffsOn(lg, d, S.leagueDetails[lg.league_id])) continue;
+    out.started++;
+    if (!LS.brackets?.[lg.league_id]) { out.loading = true; continue; }
+    const r = lsTitleOddsFor(lg, mode);
+    if (!r) continue;
+    out.of++; out.total += r.p;
+    if (r.alive) { out.alive++; out.best.push({ name: lg.name || 'Unnamed', p: r.p }); }
+  }
+  out.best.sort((a, b) => b.p - a.p);
+  return out;
+}
+
+function lsTitleHtml(tc) {
+  if (!tc.started && !tc.skipped) return '';
+  const pills = LS_TITLE_MODES.map(([v, l]) =>
+    `<button class="ls-mode-pill${tc.mode === v ? ' active' : ''}" onclick="lsSetTitleMode('${v}')">${l}</button>`).join('');
+  const body = tc.of
+    ? `<div class="rc-row4">
+        <div>
+          <div class="rc-stat-lbl">Expected Titles</div>
+          <div class="rc-big">${tc.total.toFixed(2)}</div>
+          <div class="rc-sub">across ${tc.of} playoff league${tc.of === 1 ? '' : 's'}</div>
+        </div>
+        <div>
+          <div class="rc-stat-lbl">Still Alive</div>
+          <div class="rc-mid">${tc.alive} <span class="rc-sub">of ${tc.of}</span></div>
+          <div class="rc-bar"><span class="fill" style="width:${tc.of ? tc.alive / tc.of * 100 : 0}%"></span></div>
+        </div>
+        <div style="grid-column: span 2;">
+          <div class="rc-stat-lbl">Best Shots</div>
+          ${tc.best.length ? tc.best.slice(0, 4).map(b => `<div class="rc-sub">${esc(b.name)} · <b>${Math.round(b.p * 100)}%</b></div>`).join('') : '<div class="rc-sub">No league still in the bracket</div>'}
+        </div>
+      </div>`
+    : `<div class="rc-sub">${tc.loading ? 'Reading the brackets…' : 'No bracket to read yet.'}</div>`;
+  const notes = [tc.skipped ? `${tc.skipped} ESPN league${tc.skipped === 1 ? '' : 's'} not counted (no bracket data).` : ''].filter(Boolean).join(' ');
+  return `<div class="rc-rule">Title Chase</div>
+    ${body}
+    <div class="rc-controls" style="margin-top:8px;">${pills}</div>
+    <div class="rc-foot">A projection is each team's best lineup for that round, ignoring points already scored. ${notes}</div>`;
 }
 
 function lsRecapHtml() {
@@ -1184,13 +1320,18 @@ function lsRecapHtml() {
     oddsNote = `Outlook as of the end of Week ${W}: banked records + a simulated rest of season.`;
   }
 
+  // Title odds only once a bracket is live; reading the brackets kicks itself off.
+  const tc = lsTitleChase(leagues);
+  const titleHtml = lsTitleHtml(tc);
+  if (S.tab === 'leagues' && S.leagues.some(lg => lsPlayoffsOn(lg, LS.leagueData[lg.league_id], S.leagueDetails[lg.league_id]))) lsLoadBrackets();
+
   const weekly = lsRecapTally(leagues, W, false, snaps);
   const cum    = lsRecapTally(leagues, W, true, snaps);
   return `<div class="rc-wrap">
     ${head}
     <div class="rc-controls">${controls}</div>
     <div class="rc-weeks"><span class="ls-mode-label">Week</span>${weeks}</div>
-    ${lsRecapCard(weekly, cum, { W, scope, oddsNote })}
+    ${lsRecapCard(weekly, cum, { W, scope, oddsNote, titleHtml })}
   </div>`;
 }
 

@@ -323,7 +323,7 @@
   <script src="/shared-nav.js?v=20261204"></script>
   <script src="/shared-core.js?v=20261209"></script>
   <script src="/shared-utils.js?v=20261209b"></script>
-  <script src="/league-engine.js?v=20261209b"></script>
+  <script src="/league-engine.js?v=20261214"></script>
   <script src="/shared-auth.js?v=20261212"></script>
   <script>
   'use strict';
@@ -484,7 +484,7 @@
       ? '?isDynasty=true&numQbs=2&ppr=1&includePickValues=true'
       : `?isDynasty=false&numQbs=${fcNumQbs}&numTeams=${fcNumTeams}&ppr=${fcPpr}&includeAdp=false&includeRosterPercent=false&includePickValues=false`;
 
-    const [rostersRes, usersRes, nflRes, playersRes, fcRes, draftsRaw, tradedRaw] = await Promise.all([
+    const [rostersRes, usersRes, nflRes, playersRes, fcRes, draftsRaw, tradedRaw, bracketRaw] = await Promise.all([
       fetch(`${API}/sleeper/league/${lgId}/rosters`).then(r => r.json()),
       fetch(`${API}/sleeper/league/${lgId}/users`).then(r => r.json()),
       fetch(`${API}/sleeper/state/nfl`).then(r => r.json()),
@@ -492,6 +492,7 @@
       fetch(`${API}/fantasycalc${fcParams}`).then(r => r.ok ? r.json() : []).catch(() => []),
       fetch(`${API}/sleeper/league/${lgId}/drafts`).then(r => r.ok ? r.json() : []).catch(() => []),
       fetch(`${API}/sleeper/league/${lgId}/traded_picks`).then(r => r.ok ? r.json() : []).catch(() => []),
+      fetch(`${API}/sleeper/league/${lgId}/winners_bracket`).then(r => r.ok ? r.json() : []).catch(() => []),
     ]);
 
     const nflSeason  = nflRes?.season || String(new Date().getFullYear());
@@ -524,6 +525,14 @@
       ridToSlot = {};
       for (const [slot, rid] of Object.entries(rawSlots)) ridToSlot[String(rid)] = parseInt(slot);
     }
+    // Playoffs under way: next year's order for the teams that missed them is
+    // Max PF, lowest first. Sleeper only sets slots when the draft is created, so
+    // estimate it (picks of playoff teams stay "1st": the bracket decides those).
+    const playoffsOn = ['regular','post'].includes(nflRes?.season_type) && Math.max(nflRes?.leg || 0, nflRes?.week || 0) >= (leagueRes?.settings?.playoff_week_start || 99);
+    const pickEst = playoffsOn && typeof estimatePickSlots === 'function'
+      ? estimatePickSlots({ rosters: rostersRes, bracket: Array.isArray(bracketRaw) ? bracketRaw : [], playoffTeams: leagueRes?.settings?.playoff_teams })
+      : null;
+    const estSeason = String(parseInt(nflSeason) + 1);
     // Actual rounds the league drafts — from draft settings, then highest traded pick round, then 4.
     // curDraft is whichever draft matches the current season, which for a league that just did its
     // startup this year IS the startup — a 20+ round draft that fills the whole roster, not
@@ -599,9 +608,10 @@
         const pv = getPickValue(pick.season, pick.round, pick.orig, ridToSlot, numTeams, fcPickMap);
         draftValue += pv;
         const roundStr = ['1st','2nd','3rd'][pick.round - 1] || pick.round + 'th';
-        const slot = ridToSlot?.[String(pick.orig)];
-        const label = slot ? `${pick.season} ${pick.round}.${String(slot).padStart(2,'0')}` : `${pick.season} ${roundStr}`;
-        return { label, val: pv, viaName: pick.viaName, season: pick.season, round: pick.round, originalRosterId: pick.orig };
+        const est  = pickEst && String(pick.season) === estSeason ? pickEst.slots[pick.orig] : null;
+        const slot = est || ridToSlot?.[String(pick.orig)];
+        const label = slot ? `${pick.season} ${est ? '~' : ''}${pick.round}.${String(slot).padStart(2,'0')}` : `${pick.season} ${roundStr}`;
+        return { label, val: pv, viaName: pick.viaName, season: pick.season, round: pick.round, originalRosterId: pick.orig, estSlot: est || null };
       }).sort((a, b) => a.season !== b.season ? a.season.localeCompare(b.season) : a.round - b.round);
 
       return {
@@ -1374,7 +1384,7 @@
         const key = pickKey(k); const sel = routes.has(key);
         return `<div class="ta-asset-row${sel ? ' selected' : ''}" onclick="toggleAsset(${sideIdx},'${key}')">
           <div class="ta-check"></div>
-          <span class="ta-asset-name">${esc(k.label)}${k.viaName ? `<span class="ta-asset-via"> via ${esc(k.viaName)}</span>` : ''}</span>
+          <span class="ta-asset-name"${k.estSlot ? ' title="Estimated slot: missed the playoffs, so the order is Max PF, lowest first. Sleeper sets the real order when the draft is created."' : ''}>${esc(k.label)}${k.viaName ? `<span class="ta-asset-via"> via ${esc(k.viaName)}</span>` : ''}</span>
           <span class="ta-asset-val">${k.val > 0 ? Number(Math.round(k.val)).toLocaleString() : '—'}</span>
         </div>${sel ? destPickerHtml(key) : ''}`;
       }).join('');

@@ -631,3 +631,103 @@ function playoffPowerScores(rows) {
   }
   return out;
 }
+
+// ── Playoff bracket: who's in, title odds ───────────────────────────────────
+// Sleeper's winners_bracket: [{r, m, t1, t2, t1_from:{w|l:m}, t2_from, w, l, p?}].
+// MFL and Yahoo are served in this shape too. `p: 1` marks the championship game.
+
+// Every roster in the bracket (a bye team shows up as a fixed t1/t2 in round 2).
+function bracketRosterIds(bracket) {
+  const ids = new Set();
+  for (const m of bracket || []) for (const k of ['t1', 't2']) if (m && m[k] != null) ids.add(Number(m[k]));
+  return ids;
+}
+
+// Draft slots for next year's rookie picks of the teams that missed the playoffs,
+// under Max PF draft order: the LOWEST Max PF picks first. Playoff teams get no
+// slot (their order is set by the bracket). `rosters` are Sleeper rosters;
+// playoff teams = the bracket's, else the top `playoffTeams` by record.
+// → {slots: {rid: slot}, playoffIds: Set} or null when it can't be told (a roster
+// with no Max PF, or fewer than 2 non-playoff teams).
+function estimatePickSlots({ rosters, bracket, playoffTeams }) {
+  const rs = (rosters || []).filter(r => r && r.roster_id != null);
+  if (!rs.length) return null;
+  const st = r => r.settings || {};
+  const pf = r => (st(r).fpts || 0) + (st(r).fpts_decimal || 0) / 100;
+  let playoffIds = bracketRosterIds(bracket);
+  if (playoffIds.size < 2) {
+    if (!playoffTeams) return null;
+    playoffIds = new Set([...rs].sort((a, b) => (st(b).wins || 0) - (st(a).wins || 0) || pf(b) - pf(a))
+      .slice(0, playoffTeams).map(r => Number(r.roster_id)));
+  }
+  const out = rs.filter(r => !playoffIds.has(Number(r.roster_id)));
+  if (out.length < 2 || out.some(r => sleeperMaxPf(r) == null)) return null;
+  out.sort((a, b) => sleeperMaxPf(a) - sleeperMaxPf(b) || pf(a) - pf(b));
+  const slots = {};
+  out.forEach((r, i) => { slots[r.roster_id] = i + 1; });
+  return { slots, playoffIds };
+}
+
+// The round the bracket is on: the lowest one with an undecided game.
+function bracketActiveRound(bracket) {
+  const open = (bracket || []).filter(m => m && m.w == null && m.r != null).map(m => m.r);
+  return open.length ? Math.min(...open) : null;
+}
+
+// P(each team wins the title). pWin(a, b, round) = P(roster a beats roster b in
+// that round). Decided games are certain; later games take the winners (and,
+// via {l: m}, losers) of the games feeding them, weighted by how likely each is.
+// → {rid: p} (eliminated teams absent), or null with no usable bracket.
+function bracketTitleOdds(bracket, pWin) {
+  const ms = (bracket || []).filter(m => m && m.r != null && m.m != null);
+  if (!ms.length) return null;
+  const byId = new Map(ms.map(m => [m.m, m]));
+  const memo = new Map();
+  const slot = (team, from, out) => {
+    if (team != null) return { [Number(team)]: 1 };
+    if (!from) return null;
+    const k = from.w != null ? 'w' : 'l';
+    const o = out(from[k]);
+    return o ? o[k] : null;
+  };
+  function outcome(id) {
+    if (memo.has(id)) return memo.get(id);
+    const m = byId.get(id);
+    let res = null;
+    if (m) {
+      if (m.w != null && m.l != null) res = { w: { [Number(m.w)]: 1 }, l: { [Number(m.l)]: 1 } };
+      else {
+        const A = slot(m.t1, m.t1_from, outcome), B = slot(m.t2, m.t2_from, outcome);
+        if (A && B) {
+          const w = {}, l = {};
+          for (const [a, pa] of Object.entries(A)) for (const [b, pb] of Object.entries(B)) {
+            if (a === b) continue;
+            const pr = pa * pb, p = pWin(Number(a), Number(b), m.r);
+            w[a] = (w[a] || 0) + pr * p;       l[b] = (l[b] || 0) + pr * p;
+            w[b] = (w[b] || 0) + pr * (1 - p); l[a] = (l[a] || 0) + pr * (1 - p);
+          }
+          res = { w, l };
+        }
+      }
+    }
+    memo.set(id, res);
+    return res;
+  }
+  const last = ms.find(m => m.p === 1) || ms.reduce((a, m) => (m.r > a.r ? m : a), ms[0]);
+  return outcome(last.m)?.w || null;
+}
+
+// NFL weeks each bracket round is played in (round 1 = index 0), from the league's
+// first playoff week. Sleeper playoff_round_type: 0 = a week a round, 1 = two-week
+// final, 2 = two weeks a round. [] when the weeks can't be told.
+function playoffRoundWeeks({ start, playoffTeams, roundType = 0 }) {
+  if (!start || !playoffTeams) return [];
+  const rounds = Math.max(1, Math.ceil(Math.log2(Math.max(2, playoffTeams))));
+  const out = []; let w = start;
+  for (let r = 1; r <= rounds; r++) {
+    const len = roundType === 2 || (roundType === 1 && r === rounds) ? 2 : 1;
+    out.push(Array.from({ length: len }, (_, i) => w + i));
+    w += len;
+  }
+  return out;
+}
