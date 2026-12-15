@@ -607,8 +607,14 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 .ls-table tbody tr.ls-contender td { background: rgba(240,185,58,0.16); }
 .ls-table tbody tr.ls-contender:hover td { background: rgba(240,185,58,0.26); }
 .ls-table tbody tr.ls-contender td:first-child { box-shadow: inset 5px 0 0 var(--accent); }
-/* Playoff spot standing */
-.ls-po-v2 { border: 2px solid var(--gold); padding: 1px 6px; color: var(--gold-light); border-radius: 2px; display: inline-block; line-height: 1.4; }
+/* Standing box: filled once clinched, plain outline while only in position */
+.ls-seed { display: inline-block; min-width: 1.5em; padding: 1px 5px; border: 2px solid var(--brown-light); border-radius: 3px; line-height: 1.3; text-align: center; font-style: normal; font-weight: 700; }
+.ls-seed-one { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.ls-seed-bye { background: var(--c-green); border-color: var(--c-green); color: var(--card); }
+.ls-seed-po  { background: var(--c-blue); border-color: var(--c-blue); color: var(--card); }
+.ls-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0 8px; font-size: 0.8rem; color: var(--card-text2); }
+.ls-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.ls-legend .ls-seed { font-size: 0.72rem; }
 /* Playoff chances labels */
 .ls-odds-pct     { font-weight: 700; }
 .ls-bye-pct      { display: block; font-size: 0.7rem; font-style: italic; color: var(--brown-light); margin-top: 2px; }
@@ -1002,7 +1008,7 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 <script src="/app/guide.js?v=20261203"></script>
 <script src="/app/drafts.js?v=20261209"></script>
 <script src="/app/rostership.js?v=20261125"></script>
-<script src="/app/league-summaries.js?v=20261214"></script>
+<script src="/app/league-summaries.js?v=20261215"></script>
 <script src="/app/trade-partners.js?v=20261201"></script>
 <script src="/app/scout.js?v=20261207"></script>
 <script src="/app/madden.js?v=20261209"></script>

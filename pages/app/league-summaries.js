@@ -269,12 +269,14 @@ function lsFinalStandings(d) {
 
 // Clinched outright: fewer than `playoffTeams` rivals can still reach my win
 // total even by winning out. A rival who could only TIE me still counts against
-// me — ties break on points, which isn't guaranteed.
+// me — ties break on points, which isn't guaranteed. With no games left the ties
+// are already broken, so the final standing decides.
 function lsClinched(d, regularSeasonWeeks, spots = d.playoffTeams) {
-  if (!(spots > 0)) return false;
+  if (!(spots > 0) || !(regularSeasonWeeks > 0)) return false;   // 0 = a league with no playoffs
   const me = d.rosterStats?.[d.myRosterId];
   if (!me) return false;
   const left = Math.max(0, regularSeasonWeeks - d.banked) * (d.median ? 2 : 1);
+  if (!left) return d.standing <= spots;
   const catchers = Object.entries(d.rosterStats)
     .filter(([rid, s]) => Number(rid) !== d.myRosterId && s.wins + left >= me.wins).length;
   return catchers < spots;
@@ -283,6 +285,23 @@ function lsClinched(d, regularSeasonWeeks, spots = d.playoffTeams) {
 // Same test against the bracket's bye slots (none → never clinched).
 function lsClinchedBye(d, regularSeasonWeeks) {
   return lsClinched(d, regularSeasonWeeks, bracketByeSlots(d.playoffTeams) || 0);
+}
+
+// The Standing column's box and the legend above the table, best first.
+const LS_SEED_MARKS = [
+  { key: 'one', lbl: 'Clinched 1 seed' },
+  { key: 'bye', lbl: 'Clinched bye' },
+  { key: 'po',  lbl: 'Clinched playoffs' },
+  { key: 'in',  lbl: 'In playoff position' },
+];
+
+// The best thing my team has clinched: 'one' | 'bye' | 'po' | null. Nothing to
+// clinch in a league with no bracket.
+function lsClinchLevel(lg, d) {
+  if (!d || POINTS_ONLY_LEAGUES.has(lg.league_id) || LS_BIG_POOL_LEAGUES.has(lg.league_id)) return null;
+  const weeks = lsRegularSeasonWeeks(lg, d, S.leagueDetails[lg.league_id]);
+  if (!lsClinched(d, weeks)) return null;
+  return lsClinched(d, weeks, 1) ? 'one' : lsClinchedBye(d, weeks) ? 'bye' : 'po';
 }
 
 // Writes a sim result onto the league entry (mine + every roster).
@@ -902,16 +921,36 @@ const LS_SORT_KEYS = {
   projpick:  r => r.projPick ? -r.projPick.pick : null,
 };
 
+// Every regular-season week is in the records. Leagues with no playoffs never are.
+function lsRegularSeasonOver(lg, d) {
+  if (POINTS_ONLY_LEAGUES.has(lg.league_id) || LS_BIG_POOL_LEAGUES.has(lg.league_id)) return false;
+  const weeks = lsRegularSeasonWeeks(lg, d, S.leagueDetails[lg.league_id]);
+  return weeks > 0 && d.banked >= weeks;
+}
+
 // Dynasty: where my team would pick in the rookie draft if it missed the playoffs —
 // non-playoff teams pick in inverse Max PF order, so it's my Max PF rank counted
 // from the bottom (lowest Max PF = 1.01). Ranked among every team in the league.
 // null when the league isn't dynasty or nobody has Max PF yet (preseason: all 0).
-function lsProjPick(lgId, d) {
+// Once the regular season is over the field is known, so playoff teams drop out of
+// the order (`final`) and a team that made the playoffs has no pick to show.
+function lsProjPick(lg, d) {
+  const lgId = lg.league_id;
   if (!d || rsLeagueCategory(lgId) !== 'dynasty') return null;
   const st = d.rosterStats || {};
   const mine = st[d.myRosterId]?.maxPf;
   const all = Object.values(st).map(s => s.maxPf || 0);
   if (mine == null || !all.some(v => v > 0)) return null;
+  if (lsRegularSeasonOver(lg, d)) {
+    const est = estimatePickSlots({
+      rosters: Object.entries(st).map(([rid, s]) => ({ roster_id: Number(rid), settings: { wins: s.wins, fpts: s.fpts, ppts: s.maxPf } })),
+      bracket: LS.brackets?.[lgId]?.data || [], playoffTeams: d.playoffTeams,
+    });
+    if (est) {
+      const pick = est.slots[d.myRosterId];
+      return pick ? { pick, of: Object.keys(est.slots).length, maxPf: mine, final: true } : null;
+    }
+  }
   return { pick: 1 + all.filter(v => v < mine).length, of: all.length, maxPf: mine };
 }
 
@@ -1377,14 +1416,13 @@ function lsDrawTable() {
       playoffOdds:     d?.playoffOdds,
       byeOdds:         d?.byeOdds,
       playoffOddsError: d?.playoffOddsError,
-      projPick:   lsProjPick(lg.league_id, d),
+      projPick:   lsProjPick(lg, d),
       ppScore:    d?.ppScore ?? null,
       ppPpw:      d?.ppPpw ?? null,
       ppRank:     d?.ppRank ?? null,
       ppOf:       d?.ppOf ?? null,
       ppWeeks:    d?.pp?.weeks || [],
-      clinchedPo:  d ? lsClinched(d, lsRegularSeasonWeeks(lg, d, S.leagueDetails[lg.league_id])) : false,
-      clinchedBye: d ? lsClinchedBye(d, lsRegularSeasonWeeks(lg, d, S.leagueDetails[lg.league_id])) : false,
+      clinch:     lsClinchLevel(lg, d),
     };
   });
 
@@ -1424,21 +1462,16 @@ function lsDrawTable() {
   const tbody = `<tbody id="ls-tbody">${rows.map(row => {
     // League name cell
     const nameCls = row.prefContender ? ' ls-contender-name' : '';
-    const star = row.clinchedBye ? '<sup title="Bye clinched" style="font-weight:700;">**</sup>'
-      : row.clinchedPo ? '<sup title="Playoff spot clinched" style="font-weight:700;">*</sup>' : '';
-    const nameCell = `<td><a href="/analyzer?league=${encodeURIComponent(row.lgId)}" class="row-link${nameCls}">${esc(row.name)}</a>${star}</td>`;
+    const nameCell = `<td><a href="/analyzer?league=${encodeURIComponent(row.lgId)}" class="row-link${nameCls}">${esc(row.name)}</a></td>`;
 
     // Standing cell
     let standingCell;
     if (!row.hasData) {
       standingCell = '<td>—</td>';
     } else {
-      const inPlayoffs = row.standing <= row.playoffTeams;
-      if (inPlayoffs) {
-        standingCell = `<td><span class="ls-po-v2">${row.standing}</span> <span style="font-size:0.72rem;color:var(--brown-light);">of ${row.numTeams}</span></td>`;
-      } else {
-        standingCell = `<td>${row.standing} <span style="font-size:0.72rem;color:var(--brown-light);">of ${row.numTeams}</span></td>`;
-      }
+      const mark = LS_SEED_MARKS.find(m => m.key === (row.clinch || (row.standing <= row.playoffTeams ? 'in' : '')));
+      const num  = mark ? `<span class="ls-seed ls-seed-${mark.key}" title="${mark.lbl}">${row.standing}</span>` : row.standing;
+      standingCell = `<td>${num} <span style="font-size:0.72rem;color:var(--brown-light);">of ${row.numTeams}</span></td>`;
     }
 
     // Record cell
@@ -1496,7 +1529,9 @@ function lsDrawTable() {
       else {
         const lbl = `1.${String(pp.pick).padStart(2, '0')}`;
         const inPo = row.hasData && row.standing <= row.playoffTeams;
-        const tip = `If you miss the playoffs: Max PF ${pp.maxPf.toLocaleString(undefined, { maximumFractionDigits: 1 })} is ${pp.pick === 1 ? 'the lowest' : `#${pp.pick} from the bottom`} of ${pp.of} teams, so non-playoff teams would pick you ${lbl} (inverse Max PF order)`;
+        const tip = pp.final
+          ? `Missed the playoffs: Max PF ${pp.maxPf.toLocaleString(undefined, { maximumFractionDigits: 1 })} is ${pp.pick === 1 ? 'the lowest' : `#${pp.pick} from the bottom`} of the ${pp.of} non-playoff teams (inverse Max PF order)`
+          : `If you miss the playoffs: Max PF ${pp.maxPf.toLocaleString(undefined, { maximumFractionDigits: 1 })} is ${pp.pick === 1 ? 'the lowest' : `#${pp.pick} from the bottom`} of ${pp.of} teams, so non-playoff teams would pick you ${lbl} (inverse Max PF order)`;
         pickCell = `<td title="${esc(tip)}"${inPo ? ' style="opacity:0.6;"' : ''}><span class="ls-odds-pct">${lbl}</span></td>`;
       }
     }
@@ -1545,6 +1580,7 @@ function lsDrawTable() {
       </div>
     </div>
     ${oddsErr}
+    <div class="ls-legend">${LS_SEED_MARKS.map(m => `<span><i class="ls-seed ls-seed-${m.key}">#</i>${m.lbl}</span>`).join('')}</div>
     <div style="overflow-x:auto;">
       <table class="ls-table">${thead}${tbody}</table>
     </div>
