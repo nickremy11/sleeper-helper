@@ -437,7 +437,7 @@
   <script src="/shared-nav.js?v=20261204"></script>
   <script src="/shared-core.js?v=20261209"></script>
   <script src="/shared-utils.js?v=20261209b"></script>
-  <script src="/league-engine.js?v=20261215d"></script>
+  <script src="/league-engine.js?v=20261215e"></script>
   <script src="/league-scenarios.js?v=20261209b"></script>
   <script src="/shared-auth.js?v=20261212"></script>
   <script>
@@ -1116,7 +1116,7 @@
       } else if (futureWeeks.length === 0) {
         console.log('[Analyzer odds] taking the "season over" branch — futureWeeks is empty', { byStandLen: byStand.length });
         // Post-season: standings are final.
-        applyOddsToTeams(teams, finalStandingOdds(teams, playoffTeams, { pointsOnly: isPointsOnly }));
+        applyOddsToTeams(teams, finalStandingOdds(teams, playoffTeams, { pointsOnly: isPointsOnly, bracket: playoffsOn && Array.isArray(bracketRaw) ? bracketRaw : null }));
       } else {
         // Fetch player projections for every remaining week in parallel.
         // Sleeper projection endpoint: /projections/nfl/{season_type}/{season}/{week}
@@ -1410,7 +1410,8 @@
           if (_cachedLastPf?.[t.rosterId] !== undefined) t.lastPlaceOdds = _cachedLastPf[t.rosterId];
         }
       } else if (futureWeeks.length === 0) {
-        applyOddsToTeams(teams, finalStandingOdds(teams, playoffTeams));
+        applyOddsToTeams(teams, finalStandingOdds(teams, playoffTeams, { bracket: espnWinnersBracket({
+            schedule, regWeeks: espnRegularSeasonWeeks, playoffTeams })?.bracket }));
       } else {
         const matchupsByWeek = crEspnScheduleToMatchupsByWeek(schedule, futureWeeks);
 

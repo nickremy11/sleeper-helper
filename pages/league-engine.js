@@ -264,7 +264,10 @@ function runSimulation(teams, matchupsByWeek, muMap, sigmaMap, futureWeeks, play
   return { odds, bye, lastPf };
 }
 
-// Season over: the same shape as runSimulation, read straight off the standings.
+// Season over: the same shape as runSimulation, read straight off the standings —
+// except who made the playoffs, which is `opts.bracket`'s teams when there is one
+// (Sleeper shape). A commissioner can move a team in (a "most points of the rest"
+// spot), and some platforms seed by division, so the standings alone can be wrong.
 function finalStandingOdds(teams, playoffTeams, opts = {}) {
   const pointsOnly = !!opts.pointsOnly;
   const seedSlots  = pointsOnly ? 1 : playoffTeams;
@@ -281,14 +284,25 @@ function finalStandingOdds(teams, playoffTeams, opts = {}) {
     const seedSet = new Set(seeds);
     ranked = seeds.concat(order.filter(r => !seedSet.has(r))).map(r => byId[r]);
   }
+  const made = pointsOnly ? new Set() : bracketRosterIds(opts.bracket);
+  const real = made.size >= 2;
+  // Byes: in round 2 without having played round 1. If that count isn't the
+  // format's, leave it to the order of the teams that made it.
+  let byeIds = null;
+  if (real) {
+    ranked = ranked.filter(t => made.has(t.rosterId)).concat(ranked.filter(t => !made.has(t.rosterId)));
+    const r1 = bracketRosterIds(opts.bracket.filter(m => m.r === 1));
+    byeIds = new Set([...bracketRosterIds(opts.bracket.filter(m => m.r === 2))].filter(id => !r1.has(id)));
+    if (byeIds.size !== byeSlots) byeIds = null;
+  }
   const lastVal = t => pointsOnly ? t.fpts : (t.maxPf ?? t.fpts);
   const low = Math.min(...teams.map(lastVal));
   const lastTeams = teams.filter(t => lastVal(t) === low);
   const odds = {}, bye = byeSlots ? {} : null, lastPf = {};
   ranked.forEach((t, i) => {
-    odds[t.rosterId]   = i < seedSlots ? 1 : 0;
+    odds[t.rosterId]   = (real ? made.has(t.rosterId) : i < seedSlots) ? 1 : 0;
     lastPf[t.rosterId] = lastTeams.includes(t) ? 1 / lastTeams.length : 0;
-    if (bye) bye[t.rosterId] = i < byeSlots ? 1 : 0;
+    if (bye) bye[t.rosterId] = (byeIds ? byeIds.has(t.rosterId) : i < byeSlots) ? 1 : 0;
   });
   return { odds, bye, lastPf };
 }
@@ -386,6 +400,12 @@ function buildPickValueMap(fcRes) {
 // Playoff odds → the slot band that team's own pick is likely to land in.
 const pickQualForOdds = o => (o >= 0.70 ? 'late' : o >= 0.30 ? 'mid' : 'early');
 
+// Draft slot → its band: first third early, last third late.
+function pickQualForSlot(slot, numTeams) {
+  const third = Math.ceil(numTeams / 3);
+  return slot <= third ? 'early' : slot > numTeams - third ? 'late' : 'mid';
+}
+
 // Does FC publish Early/Mid/Late for this season yet? It only does so for the
 // upcoming rookie class; everything further out is one flat price per round.
 const fcHasQuals = (fcPickMap, season) =>
@@ -399,11 +419,7 @@ function getPickValue(season, round, origRosterId, ridToSlot, numTeams, fcPickMa
   if (!q) {
     q = 'mid';
     const slot = ridToSlot?.[String(origRosterId)];
-    if (slot && numTeams > 0) {
-      const third = Math.ceil(numTeams / 3);
-      if (slot <= third) q = 'early';
-      else if (slot > numTeams - third) q = 'late';
-    }
+    if (slot && numTeams > 0) q = pickQualForSlot(slot, numTeams);
   }
   // Real banded value first, then FC's own unqualified price for the round, then
   // the remaining bands as a last resort.
@@ -417,19 +433,22 @@ function getPickValue(season, round, origRosterId, ridToSlot, numTeams, fcPickMa
 // Next-year picks are re-valued off the ORIGINAL team's playoff odds (bad team →
 // likely early pick → worth more). This re-READS FC's price for the implied band;
 // the ×2.0/×1.4/×1.0 multiplier survives only for a season FC hasn't banded, since
-// it overshoots FC's own "(Early)" ceiling. Updates pick.val and team.draft in place.
+// it overshoots FC's own "(Early)" ceiling. A pick with an estimated slot
+// (`estSlot`, see estimatePickSlots) is banded by that slot instead. Updates pick.val and team.draft in place.
 function revaluePicksByOdds(teams, oddsByRoster, { nextSeason, ridToSlot, numTeams, fcPickMap }) {
   const banded = fcHasQuals(fcPickMap, nextSeason);
   for (const t of teams) {
     let total = 0;
     for (const pick of t.pickList) {
       const o = pick.season === nextSeason && pick.originalRosterId != null ? oddsByRoster[pick.originalRosterId] : null;
-      if (o != null) {
+      const q = pick.season === nextSeason && pick.estSlot && numTeams > 0 ? pickQualForSlot(pick.estSlot, numTeams)
+              : o != null ? pickQualForOdds(o) : null;
+      if (q) {
         if (banded) {
-          const val = getPickValue(pick.season, pick.round, pick.originalRosterId, ridToSlot, numTeams, fcPickMap, pickQualForOdds(o));
+          const val = getPickValue(pick.season, pick.round, pick.originalRosterId, ridToSlot, numTeams, fcPickMap, q);
           if (val > 0) pick.val = val;
         } else {
-          pick.val = Math.round(pick.val * (o >= 0.70 ? 1.0 : o >= 0.30 ? 1.4 : 2.0));
+          pick.val = Math.round(pick.val * (q === 'late' ? 1.0 : q === 'mid' ? 1.4 : 2.0));
         }
       }
       total += pick.val;

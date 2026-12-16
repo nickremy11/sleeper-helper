@@ -323,7 +323,7 @@
   <script src="/shared-nav.js?v=20261204"></script>
   <script src="/shared-core.js?v=20261209"></script>
   <script src="/shared-utils.js?v=20261209b"></script>
-  <script src="/league-engine.js?v=20261215d"></script>
+  <script src="/league-engine.js?v=20261215e"></script>
   <script src="/shared-auth.js?v=20261212"></script>
   <script>
   'use strict';
@@ -670,7 +670,7 @@
     const simTeams = teams.filter(t => t.overall > 0 || t.wins > 0 || t.losses > 0);
 
     if (futureWeeks.length === 0) {
-      simRes = finalStandingOdds(teams, playoffTeams, { pointsOnly: isPointsOnly });
+      simRes = finalStandingOdds(teams, playoffTeams, { pointsOnly: isPointsOnly, bracket: playoffsOn && Array.isArray(bracketRaw) ? bracketRaw : null });
     } else {
       const projResults = await Promise.all(
         futureWeeks.map(w =>
@@ -834,7 +834,8 @@
       matchupsByWeek = crEspnScheduleToMatchupsByWeek(schedule, futureWeeks);
 
       if (futureWeeks.length === 0) {
-        simRes = finalStandingOdds(teams, playoffTeams);
+        simRes = finalStandingOdds(teams, playoffTeams, { bracket: espnWinnersBracket({
+            schedule, regWeeks: espnRegularSeasonWeeks, playoffTeams })?.bracket });
       } else {
         const projResults = await Promise.all(
           futureWeeks.map(w =>

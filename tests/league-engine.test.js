@@ -11,7 +11,7 @@ const pages = path.join(__dirname, '..', 'pages');
 const src = ['shared-core.js', 'shared-utils.js', 'league-engine.js'].map(f => fs.readFileSync(path.join(pages, f), 'utf8')).join('\n');
 const ctx = { console, URLSearchParams, location: { hostname: 'helper.ffhistorian.com' }, window: { addEventListener() {} } };
 vm.createContext(ctx);
-const E = vm.runInContext(`${src}\n;({ SLOT_ELIG, lineupImprove, optimalLineupAndSigma, pickOptimalLineup, bracketByeSlots, runSimulation, finalStandingOdds, playoffSeeds, sleeperMaxPf, ownedPicks, rosterOwnerNames, getPickValue, buildPickValueMap, fcTeMult, fcApplyTeMult, teSlotCount, ESPN_POS_MAP, crNormPos, normName, csvTable, espnMyTeam, espnSlotList, estimatePickSlots, bracketTitleOdds, bracketActiveRound, playoffRoundWeeks, bracketRosterIds, sleeperBracketSeeds, espnWinnersBracket })`, ctx);
+const E = vm.runInContext(`${src}\n;({ SLOT_ELIG, lineupImprove, optimalLineupAndSigma, pickOptimalLineup, bracketByeSlots, runSimulation, finalStandingOdds, revaluePicksByOdds, playoffSeeds, sleeperMaxPf, ownedPicks, rosterOwnerNames, getPickValue, buildPickValueMap, fcTeMult, fcApplyTeMult, teSlotCount, ESPN_POS_MAP, crNormPos, normName, csvTable, espnMyTeam, espnSlotList, estimatePickSlots, bracketTitleOdds, bracketActiveRound, playoffRoundWeeks, bracketRosterIds, sleeperBracketSeeds, espnWinnersBracket })`, ctx);
 
 const plain = v => JSON.parse(JSON.stringify(v));
 
@@ -310,6 +310,29 @@ test('pick slots: lowest Max PF picks first; playoff teams get none', () => {
   // A roster with no Max PF → can't tell
   rs2[6].settings.ppts = 0;
   assert.strictEqual(E.estimatePickSlots({ rosters: rs2, bracket: BR() }), null);
+});
+
+test('season over: a team moved into the bracket counts as in, the one it replaced as out', () => {
+  const teams = [1, 2, 3, 4, 5, 6, 7, 8].map((id, i) => ({ rosterId: id, wins: 14 - i, fpts: 1000 - i, maxPf: 1500 - i }));
+  const b = BR().map(m => ({ ...m, t1: m.t1 === 6 ? 7 : m.t1, t2: m.t2 === 6 ? 7 : m.t2 }));   // 7 for 6
+  const r = plain(E.finalStandingOdds(teams, 6, { bracket: b }));
+  assert.deepStrictEqual(r.odds, { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 0, 7: 1, 8: 0 });
+  assert.deepStrictEqual(r.bye, { 1: 1, 2: 1, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0 });
+  // No bracket: the standings, as before
+  for (const bracket of [null, []]) assert.deepStrictEqual(plain(E.finalStandingOdds(teams, 6, { bracket })).odds, { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 0, 8: 0 });
+});
+
+test('next-year picks: an estimated slot sets the band, else playoff odds', () => {
+  const map = { '2027_1_early': 4000, '2027_1_mid': 3000, '2027_1_late': 2000, '2027_1': 2900, '2028_1': 2500 };
+  const pick = (season, rid, estSlot) => ({ season, round: 1, originalRosterId: rid, estSlot, val: 2900 });
+  const val = (p, odds, m = map) => { const t = { pickList: [p] }; E.revaluePicksByOdds([t], odds, { nextSeason: '2027', ridToSlot: null, numTeams: 12, fcPickMap: m }); return t.draft; };
+  assert.strictEqual(val(pick('2027', 1, 4), { 1: 0 }), 4000);
+  assert.strictEqual(val(pick('2027', 1, 6), { 1: 0 }), 3000);
+  assert.strictEqual(val(pick('2027', 1, null), { 1: 1 }), 2000);
+  assert.strictEqual(val(pick('2027', 1, null), { 1: 0 }), 4000);
+  assert.strictEqual(val(pick('2027', 1, null), {}), 2900);
+  assert.strictEqual(val(pick('2028', 1, 1), { 1: 0 }), 2900);   // two years out is untouched
+  assert.strictEqual(val(pick('2027', 1, 6), { 1: 0 }, { '2027_1': 2900 }), 4060);   // unbanded: ×1.4
 });
 
 test('round weeks follow playoff_round_type', () => {
