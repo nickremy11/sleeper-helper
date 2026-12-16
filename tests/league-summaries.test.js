@@ -10,7 +10,7 @@ const src = ['shared-core.js', 'shared-utils.js', 'league-engine.js', 'app/leagu
 const ctx = { console, URLSearchParams, location: { hostname: 'helper.ffhistorian.com' }, window: { addEventListener() {} },
   S: { leagueDetails: {}, leagues: [] }, LS: { brackets: {} }, rsLeagueCategory: () => 'dynasty' };
 vm.createContext(ctx);
-const E = vm.runInContext(`${src}\n;({ lsProjPick, lsClinched, lsClinchLevel })`, ctx);
+const E = vm.runInContext(`${src}\n;({ lsProjPick, lsClinched, lsClinchLevel, lsFetchBrackets })`, ctx);
 
 // 8 teams, 4 make it. Max PF is lowest for playoff team 4, so it used to push everyone below it down a slot.
 const stats = (wins, maxPf) => Object.fromEntries(wins.map((w, i) => [i + 1, { wins: w, fpts: 1000 - i, maxPf: maxPf[i] }]));
@@ -43,4 +43,27 @@ test('clinch level: 1 seed, then bye, then playoffs', () => {
   const at = (my, banked = 14) => E.lsClinchLevel(lg, { ...league(my, banked), playoffTeams: 6 });   // 6 teams: 2 byes
   assert.deepStrictEqual([1, 2, 3, 6, 7].map(my => at(my)), ['one', 'bye', 'po', 'po', null]);
   assert.strictEqual(at(1, 13), 'bye');   // team 2 can still tie for the top
+});
+
+test('season over: odds and clinches follow the bracket, and an edit to it', async () => {
+  const entry = my => ({ ...league(my, 14), allPlayoffOdds: {} });
+  const read = async (my, data) => {
+    const d = entry(my);
+    Object.assign(ctx.S, { leagues: [lg], nflState: { season_type: 'regular', leg: 15, week: 15 } });
+    ctx.lsIsGuillotine = () => false;
+    ctx.LS.leagueData = { L: d }; ctx.LS.brackets = {};
+    ctx.api = async () => data;
+    const both = await Promise.all([E.lsFetchBrackets(), E.lsFetchBrackets()]);
+    assert.deepStrictEqual([...both], [true, true]);
+    return d;
+  };
+  const orig  = [{ r: 1, m: 1, t1: 1, t2: 4 }, { r: 1, m: 2, t1: 2, t2: 3 }];
+  const moved = [{ r: 1, m: 1, t1: 1, t2: 5 }, { r: 1, m: 2, t1: 2, t2: 3 }];
+  const got = [];
+  for (const [my, b] of [[4, orig], [5, orig], [4, moved], [5, moved], [5, []], [1, moved]]) {
+    const d = await read(my, b);
+    got.push([d.playoffOdds, E.lsClinchLevel(lg, d)]);
+  }
+  // No bracket to read: no change to the odds here, and clinches come from the standings
+  assert.deepStrictEqual(got, [[1, 'po'], [0, null], [0, null], [1, 'po'], [0, null], [1, 'one']]);
 });

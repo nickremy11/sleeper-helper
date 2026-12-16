@@ -262,10 +262,12 @@ async function lsFetchEspnScheduleByWeek(espnLeagueId, weeks) {
 
 // Season-over fallback: final standings (wins → PF) and final max PF, as 1/0
 // maps in the same shape runSimulation returns, so the Scout tab and the recap
-// can read them without a live simulation.
+// can read them without a live simulation. Who made the playoffs is the league's
+// real bracket once it's read (`d.bracket`, lsFetchBrackets): a commissioner can
+// move a team in by hand, which the standings don't show.
 function lsFinalStandings(d) {
   const teams = Object.entries(d.rosterStats || {}).map(([rid, s]) => ({ rosterId: Number(rid), ...s }));
-  return finalStandingOdds(teams, d.playoffTeams);
+  return finalStandingOdds(teams, d.playoffTeams, { bracket: d.bracket });
 }
 
 // Clinched outright: fewer than `playoffTeams` rivals can still reach my win
@@ -277,6 +279,7 @@ function lsClinched(d, regularSeasonWeeks, spots = d.playoffTeams) {
   const me = d.rosterStats?.[d.myRosterId];
   if (!me) return false;
   const left = Math.max(0, regularSeasonWeeks - d.banked) * (d.median ? 2 : 1);
+  if (!left && d.bracket?.length) return lsFinalStandings(d).odds[d.myRosterId] === 1 && (spots >= d.playoffTeams || d.standing <= spots);
   if (!left) return d.standing <= spots;
   const catchers = Object.entries(d.rosterStats)
     .filter(([rid, s]) => Number(rid) !== d.myRosterId && s.wins + left >= me.wins).length;
@@ -285,6 +288,7 @@ function lsClinched(d, regularSeasonWeeks, spots = d.playoffTeams) {
 
 // Same test against the bracket's bye slots (none → never clinched).
 function lsClinchedBye(d, regularSeasonWeeks) {
+  if (d.bracket?.length && regularSeasonWeeks > 0 && d.banked >= regularSeasonWeeks) return lsFinalStandings(d).bye?.[d.myRosterId] === 1;
   return lsClinched(d, regularSeasonWeeks, bracketByeSlots(d.playoffTeams) || 0);
 }
 
@@ -455,6 +459,7 @@ async function lsSimulateAllLeagues() {
 
   try {
     await loadPlayers();
+    await lsFetchBrackets();   // final odds read who's really in
     const nflSeason      = S.nflState?.season || String(new Date().getFullYear());
 
     // Collect unique future weeks across all leagues. Each league simulates from
@@ -1228,16 +1233,37 @@ function lsPlayoffsOn(lg, d, detail) {
   return !!start && ['regular', 'post'].includes(st.season_type) && Math.max(Number(st.leg) || 0, Number(st.week) || 0) >= start;
 }
 
-// Reads every started league's bracket (kept 3 min); redraws once when done.
+// For the table: reads what's missing, then redraws once.
 async function lsLoadBrackets() {
   if (LS.bracketsLoading) return;
+  if (await lsFetchBrackets()) { lsRecapSnapshot(); lsDrawTable(); }
+}
+
+// Reads every started league's bracket (kept 3 min) and puts it on the league's
+// entry (`d.bracket`). A finished season's odds are re-read from it, so an edited
+// bracket shows without a Recalculate. Returns whether anything changed; a
+// call during a read waits for that one.
+function lsFetchBrackets() {
+  if (LS.bracketsLoading) return LS.bracketsLoading;
+  const run = lsReadBrackets().then(changed => {
+    for (const lg of S.leagues) {
+      const d = LS.leagueData[lg.league_id], b = LS.brackets?.[lg.league_id]?.data;
+      if (!d || !b || d.bracket === b) continue;
+      d.bracket = b; changed = true;
+      if (d.allPlayoffOdds && lsRegularSeasonOver(lg, d)) lsApplyOdds(d, lsFinalStandings(d));
+    }
+    return changed;
+  }).finally(() => { LS.bracketsLoading = null; });
+  return (LS.bracketsLoading = run);
+}
+
+async function lsReadBrackets() {
   const todo = S.leagues.filter(lg => !lsIsGuillotine(lg.league_id) && lsPlayoffsOn(lg, LS.leagueData[lg.league_id], S.leagueDetails[lg.league_id])
     && !(LS.brackets?.[lg.league_id] && Date.now() - LS.brackets[lg.league_id].at < LS_BRACKET_TTL));
-  if (!todo.length) return;
-  LS.bracketsLoading = true;
+  if (!todo.length) return false;
   LS.brackets = LS.brackets || {};
   await Promise.allSettled(todo.map(async lg => {
-    let data = [];
+    let data = LS.brackets[lg.league_id]?.data || [];   // a failed re-read keeps the last good one
     if (lg.source === 'espn') {
       const d = LS.leagueData[lg.league_id], ss = d._espn.settings?.scheduleSettings || {};
       const b = espnWinnersBracket({ schedule: d._espn.schedule, regWeeks: ss.matchupPeriodCount ?? 14,
@@ -1248,8 +1274,7 @@ async function lsLoadBrackets() {
     try { const r = await api('/league/' + lg.league_id + '/winners_bracket'); if (Array.isArray(r)) data = r; } catch (_) {}
     LS.brackets[lg.league_id] = { at: Date.now(), data };
   }));
-  LS.bracketsLoading = false;
-  lsDrawTable();
+  return true;
 }
 
 // My title odds in one league → {p, alive, made (I'm in the bracket), round} or null (no bracket to read).
@@ -1452,6 +1477,8 @@ function lsDrawTable() {
       ppOf:       d?.ppOf ?? null,
       ppWeeks:    d?.pp?.weeks || [],
       clinch:     lsClinchLevel(lg, d),
+      // Final bracket if it's set, else the playoff line in the standings
+      inPo:       !!d && (d.bracket?.length && lsRegularSeasonOver(lg, d) ? lsFinalStandings(d).odds[d.myRosterId] === 1 : d.standing <= d.playoffTeams),
     };
   });
 
@@ -1498,7 +1525,7 @@ function lsDrawTable() {
     if (!row.hasData) {
       standingCell = '<td>—</td>';
     } else {
-      const mark = LS_SEED_MARKS.find(m => m.key === (row.clinch || (row.standing <= row.playoffTeams ? 'in' : '')));
+      const mark = LS_SEED_MARKS.find(m => m.key === (row.clinch || (row.inPo ? 'in' : '')));
       const num  = mark ? `<span class="ls-seed ls-seed-${mark.key}" title="${mark.lbl}">${row.standing}</span>` : row.standing;
       standingCell = `<td>${num} <span style="font-size:0.72rem;color:var(--brown-light);">of ${row.numTeams}</span></td>`;
     }
@@ -1557,7 +1584,7 @@ function lsDrawTable() {
       if (!pp) pickCell = '<td><span style="color:var(--brown-light);">—</span></td>';
       else {
         const lbl = `1.${String(pp.pick).padStart(2, '0')}`;
-        const inPo = row.hasData && row.standing <= row.playoffTeams;
+        const inPo = row.inPo;
         const tip = pp.final
           ? `Missed the playoffs: Max PF ${pp.maxPf.toLocaleString(undefined, { maximumFractionDigits: 1 })} is ${pp.pick === 1 ? 'the lowest' : `#${pp.pick} from the bottom`} of the ${pp.of} non-playoff teams (inverse Max PF order)`
           : `If you miss the playoffs: Max PF ${pp.maxPf.toLocaleString(undefined, { maximumFractionDigits: 1 })} is ${pp.pick === 1 ? 'the lowest' : `#${pp.pick} from the bottom`} of ${pp.of} teams, so non-playoff teams would pick you ${lbl} (inverse Max PF order)`;
