@@ -203,3 +203,12 @@ test('trades: a snake draft\'s even-round DP pick resolves to its column', async
   const t = mflTrades({ idx: {}, transactions: tx, year: 2025, snake: true, teams: 10 });
   assert.deepEqual(t[0].draft_picks.map(p => [p.round, p._slot]), [[2, 10], [1, 1]]);
 });
+
+test('trade deadline: the calendar\'s TRADE event; none vs unreadable', async () => {
+  const { mflTradeDeadline } = await shape();
+  const ev = { type: 'TRADE', start_time: '1763186400' };
+  assert.strictEqual(mflTradeDeadline({ calendar: { event: [{ type: 'DRAFT_START', start_time: '1756000000' }, ev] } }), 1763186400000);
+  assert.strictEqual(mflTradeDeadline({ calendar: { event: ev } }), 1763186400000);   // one event = object, not array
+  assert.strictEqual(mflTradeDeadline({ calendar: {} }), 0);
+  assert.strictEqual(mflTradeDeadline(null), null);
+});

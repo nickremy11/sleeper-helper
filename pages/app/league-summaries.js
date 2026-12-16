@@ -925,7 +925,75 @@ const LS_SORT_KEYS = {
   power:     r => r.ppScore != null ? r.ppScore - (r.ppRank ? 0 : 1000) : null,
   // Earliest pick first
   projpick:  r => r.projPick ? -r.projPick.pick : null,
+  // Soonest still to come first, then passed, then no deadline, then trades off
+  deadline:  r => {
+    const t = r.deadline;
+    if (!t) return null;
+    if (t.kind === 'off')  return -4000;
+    if (t.kind === 'none') return -3000;
+    return -(t.week ?? 50) - (t.passed ? 1000 : 0);
+  },
 };
+
+// NFL week a date falls in (weeks turn over on Tuesday), or null outside the season.
+function lsNflWeekOf(date) {
+  const m = String(S.nflState?.season_start_date || '').match(/^(\d{4})-(\d\d)-(\d\d)/);
+  if (!m) return null;
+  const start = new Date(Date.UTC(+m[1], m[2] - 1, +m[3]));
+  const tuesday = start.getTime() - ((start.getUTCDay() + 5) % 7) * 864e5;
+  const week = Math.floor((Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) - tuesday) / (7 * 864e5)) + 1;
+  return week >= 1 && week <= 18 ? week : null;
+}
+
+// A league's trade deadline: {kind: 'on'|'none'|'off', week, date, passed, now}.
+// Sleeper stores a week (99 = none); ESPN, MFL and Yahoo store a date.
+// null = the platform didn't tell us, which is not the same as having none.
+function lsTradeDeadline(lg, d, now = new Date()) {
+  const src = lg.source || 'sleeper';
+  const det = S.leagueDetails[lg.league_id] || lg;
+  const st = S.nflState || {};
+  let date = null;
+  if (src === 'sleeper') {
+    const set = det.settings || {};
+    if (set.disable_trades) return { kind: 'off' };
+    const week = Number(set.trade_deadline);
+    if (set.trade_deadline == null || !Number.isFinite(week)) return null;
+    if (week >= 99) return { kind: 'none' };
+    const cur = st.season_type === 'regular' ? Number(st.leg ?? st.week) || 0 : st.season_type === 'post' ? 99 : 0;
+    return { kind: 'on', week, date: null, passed: det.status === 'complete' || cur > week, now: cur === week };
+  }
+  if (src === 'espn') {
+    const ts = d?._espn?.settings?.tradeSettings;
+    if (!ts) return null;
+    if (!ts.deadlineDate) return { kind: 'none' };
+    date = new Date(Number(ts.deadlineDate));
+  } else if (src === 'mfl') {
+    const ms = det._mfl?.trade_deadline_at;      // ms; 0 = none on the league calendar
+    if (ms == null) return null;
+    if (!ms) return { kind: 'none' };
+    date = new Date(ms);
+  } else if (src === 'yahoo') {
+    const m = String(det._yahoo?.trade_end_date || '').match(/^(\d{4})-(\d\d)-(\d\d)/);
+    if (!m) return null;
+    date = new Date(+m[1], m[2] - 1, +m[3], 23, 59, 59);   // a day with no time: good through that day
+  }
+  if (!date || isNaN(date)) return null;
+  const week = lsNflWeekOf(date), passed = now > date;
+  return { kind: 'on', week, date, passed, now: !passed && date - now < 7 * 864e5 };
+}
+
+function lsDeadlineCell(t) {
+  const dim = s => `<td><span style="color:var(--brown-light);">${s}</span></td>`;
+  if (!t) return '<td title="This league\'s trade deadline couldn\'t be read"><span style="color:var(--brown-light);">—</span></td>';
+  if (t.kind === 'off')  return dim('Trades off');
+  if (t.kind === 'none') return dim('None');
+  const day = t.date ? t.date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+  const main = t.week ? `Week ${t.week}` : day;
+  const sub = [t.week ? day : '', t.passed ? 'passed' : t.now ? (t.date ? 'within 7 days' : 'this week') : ''].filter(Boolean).join(' · ');
+  const tip = t.date ? ` title="${esc(t.date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }))}"` : '';
+  const style = t.passed ? 'opacity:0.55;' : '';
+  return `<td${tip} style="white-space:nowrap;${style}"><span class="ls-odds-pct"${t.now && !t.passed ? ' style="color:var(--c-amber)"' : ''}>${main}</span>${sub ? `<span class="ls-bye-pct">${sub}</span>` : ''}</td>`;
+}
 
 // Every regular-season week is in the records. Leagues with no playoffs never are.
 function lsRegularSeasonOver(lg, d) {
@@ -1471,6 +1539,7 @@ function lsDrawTable() {
       byeOdds:         d?.byeOdds,
       playoffOddsError: d?.playoffOddsError,
       projPick:   lsProjPick(lg, d),
+      deadline:   lsTradeDeadline(lg, d),
       ppScore:    d?.ppScore ?? null,
       ppPpw:      d?.ppPpw ?? null,
       ppRank:     d?.ppRank ?? null,
@@ -1492,10 +1561,10 @@ function lsDrawTable() {
 
   rows = lsSortRows(rows);
 
-  // Arrow shows the visual order: A-Z reads ↑, best-first reads ↓.
+  // Arrow shows the visual order: A-Z and soonest-first read ↑, best-first reads ↓.
   const arr = (col) => {
     if (LS.sortCol !== col) return '<span class="ls-arr">⇅</span>';
-    const natural = col === 'name' ? '↑' : '↓', reversed = col === 'name' ? '↓' : '↑';
+    const up = col === 'name' || col === 'deadline', natural = up ? '↑' : '↓', reversed = up ? '↓' : '↑';
     return `<span class="ls-arr">${LS.sortDir === 1 ? natural : reversed}</span>`;
   };
   const thCls = (col) => LS.sortCol === col ? 'ls-sorted' : '';
@@ -1508,6 +1577,7 @@ function lsDrawTable() {
     { key: 'chances',   lbl: 'Playoff Chances'},
     { key: 'power',     lbl: 'Playoff Power'  },
     ...(rows.some(r => r.projPick) ? [{ key: 'projpick', lbl: 'Pick if Missed' }] : []),
+    { key: 'deadline',  lbl: 'Trade Deadline' },
   ];
   const showPick = cols.some(c => c.key === 'projpick');
 
@@ -1597,7 +1667,7 @@ function lsDrawTable() {
     const ctCell = `<td class="ls-ct-td"><input type="checkbox" class="ls-ct-check"${row.prefContender ? ' checked' : ''}
       aria-label="Contending in ${esc(row.name)}" title="${row.role ? (row.prefContender ? 'Contending' : 'Not contending') : 'Not set yet'}"
       onchange="lsSetContending(${jsArg(row.lgId)}, this.checked, this)" /></td>`;
-    return `<tr${row.prefContender ? ' class="ls-contender"' : ''}>${ctCell}${nameCell}${standingCell}${recordCell}${apCell}${chancesCell}${powerCell}${pickCell}</tr>`;
+    return `<tr${row.prefContender ? ' class="ls-contender"' : ''}>${ctCell}${nameCell}${standingCell}${recordCell}${apCell}${chancesCell}${powerCell}${pickCell}${lsDeadlineCell(row.deadline)}</tr>`;
   }).join('')}</tbody>`;
 
   const filterBtns = `

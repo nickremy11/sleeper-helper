@@ -30,14 +30,14 @@ import { getCors } from './http.js';
 import { getPlayerIdx, mflUserAgent, mflSeasonYear } from './player-ids.js';
 import {
   arr, mflLeague, mflUsers, mflRosters, mflMatchups, mflLineups, mflTradedPicks, mflDraft, mflDraftPicks,
-  mflWinnersBracket, mflHistoryIds, mflStartersToSlots, mainBracket, mflTrades, mflSeasonKeys,
+  mflWinnersBracket, mflHistoryIds, mflStartersToSlots, mainBracket, mflTrades, mflSeasonKeys, mflTradeDeadline,
 } from './mfl-shape.js';
 
 const API_HOST = 'https://api.myfantasyleague.com';
 const MFL_TRANSIENT = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 527]);
 const TTL = {
   transactions: 1800, transactionsPast: 30 * 86400,
-  league: 6 * 3600, rules: 6 * 3600, playoffBrackets: 6 * 3600, playoffBracket: 600, futureDraftPicks: 1800,
+  league: 6 * 3600, calendar: 6 * 3600, rules: 6 * 3600, playoffBrackets: 6 * 3600, playoffBracket: 600, futureDraftPicks: 1800,
   rosters: 600, leagueStandings: 600, schedule: 3600, weeklyResults: 300, weeklyResultsPast: 7 * 86400,
   liveScoring: 60, draftResults: 600, draftResultsPast: 7 * 86400, status: 600, myleagues: 3600, players: 86400,
 };
@@ -219,7 +219,14 @@ async function resource(env, ctx, res, arg, me) {
   const base = await leagueBase(env, ctx);
   const { lg, league, status } = base;
   const rp = lg.roster_positions;
-  if (!res) return lg;
+  if (!res) {
+    // MFL keeps the trade deadline on the league calendar, which only members can read.
+    if (ctx.member && !pastYear(ctx)) {
+      const cal = await cachedExport(env, ctx, 'calendar', {}, TTL.calendar).catch(() => null);
+      lg._mfl.trade_deadline_at = mflTradeDeadline(cal);
+    }
+    return lg;
+  }
 
   if (res === 'users') return mflUsers({ lid: ctx.lid, league, mine: ctx.mine, me });
 

@@ -10,7 +10,7 @@ const src = ['shared-core.js', 'shared-utils.js', 'league-engine.js', 'app/leagu
 const ctx = { console, URLSearchParams, location: { hostname: 'helper.ffhistorian.com' }, window: { addEventListener() {} },
   S: { leagueDetails: {}, leagues: [] }, LS: { brackets: {} }, rsLeagueCategory: () => 'dynasty' };
 vm.createContext(ctx);
-const E = vm.runInContext(`${src}\n;({ lsProjPick, lsClinched, lsClinchLevel, lsFetchBrackets })`, ctx);
+const E = vm.runInContext(`${src}\n;({ lsProjPick, lsClinched, lsClinchLevel, lsFetchBrackets, lsTradeDeadline, lsDeadlineCell, LS_SORT_KEYS })`, ctx);
 
 // 8 teams, 4 make it. Max PF is lowest for playoff team 4, so it used to push everyone below it down a slot.
 const stats = (wins, maxPf) => Object.fromEntries(wins.map((w, i) => [i + 1, { wins: w, fpts: 1000 - i, maxPf: maxPf[i] }]));
@@ -66,4 +66,41 @@ test('season over: odds and clinches follow the bracket, and an edit to it', asy
   }
   // No bracket to read: no change to the odds here, and clinches come from the standings
   assert.deepStrictEqual(got, [[1, 'po'], [0, null], [0, null], [1, 'po'], [0, null], [1, 'one']]);
+});
+
+test('trade deadline: every platform, passed / upcoming / none / off / unknown', () => {
+  const now = new Date(2026, 10, 10, 12);   // Tue Nov 10 2026 = week 10
+  ctx.S.nflState = { season: '2026', season_type: 'regular', leg: 10, week: 10, season_start_date: '2026-09-09' };
+  const sl = (settings, status = 'in_season') => {
+    ctx.S.leagueDetails.T = { settings, status };
+    return E.lsTradeDeadline({ league_id: 'T' }, null, now);
+  };
+  const is = (t, o) => { for (const k in o) assert.strictEqual(t[k], o[k], k); };
+  is(sl({ trade_deadline: 12 }), { kind: 'on', week: 12, passed: false, now: false });
+  is(sl({ trade_deadline: 10 }), { passed: false, now: true });
+  is(sl({ trade_deadline: 9 }), { passed: true });
+  is(sl({ trade_deadline: 12 }, 'complete'), { passed: true });
+  is(sl({ trade_deadline: 99 }), { kind: 'none' });
+  is(sl({ trade_deadline: 12, disable_trades: 1 }), { kind: 'off' });
+  assert.strictEqual(sl({}), null);
+
+  const espn = ts => E.lsTradeDeadline({ league_id: 'E', source: 'espn' }, { _espn: { settings: { tradeSettings: ts } } }, now);
+  is(espn({ deadlineDate: +new Date(2026, 10, 18, 12) }), { week: 11, passed: false, now: false });
+  is(espn({ deadlineDate: +new Date(2026, 10, 9, 12) }), { week: 9, passed: true });   // Monday still belongs to week 9
+  is(espn({}), { kind: 'none' });
+  assert.strictEqual(E.lsTradeDeadline({ league_id: 'E', source: 'espn' }, null, now), null);
+
+  const via = (src, extra) => E.lsTradeDeadline({ league_id: 'P', source: src, settings: { trade_deadline: 99 }, ...extra }, null, now);
+  is(via('mfl', { _mfl: { trade_deadline_at: +new Date(2026, 10, 14) } }), { week: 10, now: true });
+  is(via('mfl', { _mfl: { trade_deadline_at: 0 } }), { kind: 'none' });
+  assert.strictEqual(via('mfl', { _mfl: {} }), null);   // unread, not "none"
+  is(via('yahoo', { _yahoo: { trade_end_date: '2026-11-10' } }), { week: 10, passed: false });   // good through the day
+  is(via('yahoo', { _yahoo: { trade_end_date: '2026-11-09' } }), { passed: true });
+  assert.strictEqual(via('yahoo', { _yahoo: {} }), null);
+
+  const key = t => E.LS_SORT_KEYS.deadline({ deadline: t });
+  const order = [sl({ trade_deadline: 10 }), sl({ trade_deadline: 12 }), sl({ trade_deadline: 9 }), sl({ trade_deadline: 99 }), sl({ disable_trades: 1 })].map(key);
+  assert.deepStrictEqual([...order].sort((a, b) => b - a), order);
+  assert.match(E.lsDeadlineCell(espn({ deadlineDate: +new Date(2026, 10, 9, 12) })), /Week 9.*Nov 9 · passed/);
+  assert.match(E.lsDeadlineCell(null), /—/);
 });

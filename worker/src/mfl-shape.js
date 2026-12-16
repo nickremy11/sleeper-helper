@@ -296,6 +296,15 @@ export function mflLeague({ year, lid, league, rules, brackets, futurePicks, sta
   };
 }
 
+// The trade deadline from MFL's league calendar (event type TRADE, unix seconds) → ms.
+// 0 = the calendar has none; null = the calendar couldn't be read.
+export function mflTradeDeadline(cal) {
+  if (!cal?.calendar) return null;
+  const times = arr(cal.calendar.event).filter(e => String(e.type || '').toUpperCase() === 'TRADE')
+    .map(e => parseInt(e.start_time, 10)).filter(t => t > 0);
+  return times.length ? Math.max(...times) * 1000 : 0;
+}
+
 // MFL's history list gives each season's own league id (it changes now and then).
 export function mflHistoryIds(league) {
   const out = {};
