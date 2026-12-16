@@ -749,6 +749,34 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 .wv-file-input { color: var(--parchment); font-family: var(--font-body), serif; font-size: 0.9rem; }
 .wv-note { font-family: var(--font-body), serif; font-size: 0.8rem; font-style: italic; color: var(--brown-light); margin: 0 0 8px; }
 .wv-num { font-family: var(--font-head), serif; color: var(--cream); }
+/* Waiver claim panel (app/claims.js) */
+.wc-panel .setup-btn { height: 32px; padding: 0 14px; }
+.wc-panel { scroll-margin-top: 90px; font-family: var(--font-body), serif; color: var(--parchment); font-size: 0.9rem; white-space: normal; }
+.wc-list { max-height: 60vh; overflow-y: auto; }
+.wc-row { display: grid; grid-template-columns: 18px minmax(150px, 1.2fr) minmax(170px, auto) minmax(160px, 1fr); gap: 4px 12px; align-items: center; padding: 7px 8px; border-bottom: 1px solid var(--brown-mid); }
+.wc-row.on { background: rgba(var(--tint),0.06); }
+.wc-row.off { opacity: 0.65; }
+.wc-row input[type=checkbox] { accent-color: var(--gold); width: 16px; height: 16px; margin: 0; }
+.wc-lg { color: var(--cream); min-width: 0; overflow-wrap: anywhere; }
+.wc-lg small { display: block; font-size: 0.75rem; color: var(--brown-light); }
+.wc-msg { grid-column: 3 / -1; }
+.wc-money { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wc-bid { white-space: nowrap; }
+.wc-bid input { width: 70px; margin-left: 3px; padding: 4px 6px; font: inherit; color: var(--cream); background: var(--card); border: 1px solid var(--brown-mid); border-radius: 4px; }
+.wc-left { font-size: 0.82rem; color: var(--brown-light); }
+.wc-drop { width: 100%; min-width: 0; }
+.wc-err { grid-column: 2 / -1; font-size: 0.82rem; }
+.wc-err:empty { display: none; }
+.wc-now { color: var(--c-amber); }
+.wc-review ul { margin: 4px 0 10px; padding-left: 20px; }
+.wc-review li { margin: 3px 0; }
+.wc-modal { max-width: 760px; }
+@media (max-width: 700px) {
+  .wc-panel { width: calc(100vw - 64px); position: sticky; left: 12px; }   /* the table scrolls sideways; the panel shouldn't */
+  .wc-modal .wc-panel { width: auto; position: static; }
+  .wc-row { grid-template-columns: 18px 1fr; }
+  .wc-money, .wc-drop, .wc-msg, .wc-err { grid-column: 2; }
+}
 .rs-pos-K   { background: #9fb3c8; }
 .rs-pos-DEF { background: #a7a7a7; }
 
@@ -993,6 +1021,7 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 <script src="/shared-core.js?v=20261209"></script>
 <script src="/shared-utils.js?v=20261209b"></script>
 <script src="/league-engine.js?v=20261215e"></script>
+<script src="/waiver-claims.js?v=20261215"></script>
 <script src="/miracle.js?v=20261117"></script>
 <script src="/matchup-tracker.js?v=20261209b"></script>
 <!-- Before core.js on purpose: it defines loadEspnLeagues/loadOneEspnLeague too, and the app's must win. -->
@@ -1001,11 +1030,12 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 <script src="/app/trades.js?v=20261129"></script>
 <script src="/app/mass-offers.js?v=20261207"></script>
 <script src="/app/player-finder.js?v=20261125"></script>
-<script src="/app/waivers.js?v=20261206"></script>
+<script src="/app/waivers.js?v=20261215"></script>
+<script src="/app/claims.js?v=20261215"></script>
 <script src="/app/lineups.js?v=20261209c"></script>
 <script src="/app/ranks-grid.js?v=20261129"></script>
 <script src="/app/roi.js?v=20261209d"></script>
-<script src="/app/guide.js?v=20261203"></script>
+<script src="/app/guide.js?v=20261215"></script>
 <script src="/app/drafts.js?v=20261209"></script>
 <script src="/app/rostership.js?v=20261125"></script>
 <script src="/app/league-summaries.js?v=20261215f"></script>

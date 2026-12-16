@@ -236,15 +236,14 @@ function wvNameCell(row) {
   const team = `<span style="font-family:var(--font-display),serif;font-size:0.61rem;letter-spacing:0.1em;color:var(--brown-light);margin-left:5px;">${esc(row.team)}</span>`;
   return `<button class="rs-name-btn${isExp ? ' rs-expanded' : ''}" onclick="wvToggle(${jsArg(row.pid)})">${esc(row.name)}${team} <span class="rs-chevron">▾</span></button>`;
 }
+// Top available narrowed to one league → claims there only. null = every league.
+function wvOneLeague() {
+  return wvView() === 'ranks' && WV.rankLayout === 'list' && wvLeagues().some(lg => lg.league_id === WV.listLeagueId) ? [WV.listLeagueId] : null;
+}
 function wvExpandRow(row, colSpan) {
   if (WV.expandedKey !== row.pid) return '';
   return `<tr class="rs-expand-row"><td colspan="${colSpan}">
-      <div class="rs-expand-inner">
-        <div class="rs-expand-title">Available In</div>
-        <div class="rs-expand-leagues">${row.leagues.length
-          ? row.leagues.map(l => `<span class="rs-expand-tag">${esc(l.lgName)}</span>`).join('')
-          : '<span style="font-style:italic;color:var(--brown-light);">rostered in every league</span>'}</div>
-      </div>
+      <div class="rs-expand-inner">${wcPanelHtml()}</div>
     </td></tr>`;
 }
 
@@ -645,12 +644,11 @@ function wvRankListHtml() {
   const num = (v, dp = 1) => `<td class="wv-num">${v != null && v !== '' ? (dp ? Number(v).toFixed(dp) : esc(String(v))) : '<span style="color:var(--brown-light);">—</span>'}</td>`;
 
   const tbody = shown.map(r => {
-    const name = all ? wvNameCell(r)
-      : `<span style="font-family:var(--font-body),serif;">${esc(r.name)}</span><span style="font-family:var(--font-display),serif;font-size:0.61rem;letter-spacing:0.1em;color:var(--brown-light);margin-left:5px;">${esc(r.team)}</span>`;
+    const name = wvNameCell(r);
     return `<tr>${num(r.rank, 0)}<td>${name}</td><td><span class="rs-pos rs-pos-${esc(r.pos)}">${esc(r.pos)}</span></td>`
       + num(r.posRank, 0) + num(r.tier, 0)
       + (all ? `<td class="wv-num">${r.availCount}</td>` : '')
-      + num(r.seasonPpg) + num(r.weekProj) + `</tr>` + (all ? wvExpandRow(r, cols.length) : '');
+      + num(r.seasonPpg) + num(r.weekProj) + `</tr>` + wvExpandRow(r, cols.length);
   }).join('');
 
   return controls + note + `<div style="overflow-x:auto;"><table class="rs-table">
@@ -734,6 +732,8 @@ function wvGridHtml() {
   const lgId  = leagues.some(lg => lg.league_id === WV.gridLeagueId) ? WV.gridLeagueId : leagues[0].league_id;
   const owned = WV.rosteredByLeague[lgId] || null;   // null = rosters didn't load; see wvLoadLeagueRosters
   const mine  = WV.myByLeague[lgId] || null;
+  const gridLg  = leagues.find(lg => lg.league_id === lgId);
+  const sleeper = !gridLg?.source || gridLg.source === 'sleeper';   // claims are Sleeper only
   const scoring = wvLeagueScoring(lgId);
   const ppg   = scoring ? pid => playerSeasonPpg(pid, scoring) : () => null;
 
@@ -818,7 +818,8 @@ function wvGridHtml() {
                    lp != null ? `${lp.toFixed(1)} PPG in this league over ${gp} game${gp === 1 ? '' : 's'}` : '',
                    scoring && r.ppg != null ? `sheet PPG ${r.ppg.toFixed(1)}` : '',
                    st === 'unk' ? 'no Sleeper match' : ''].filter(Boolean).join(' · ');
-      return `<div class="rg-cell${bands[i] ? ' rg-tier-b' : ''}${cls}" title="${esc(tip)}">
+      const claim = st === 'fa' && sleeper ? ` rg-click" role="button" tabindex="0" onclick="wcOpenModal(${jsArg(String(r.pid))},${jsArg(lgId)})" onkeydown="if(event.key==='Enter')this.click()` : '';
+      return `<div class="rg-cell${bands[i] ? ' rg-tier-b' : ''}${cls}${claim}" title="${esc(tip)}${claim ? ' · click to claim' : ''}">
         <span class="rg-rank">${r.posRank != null ? r.posRank : i + 1}</span>
         <span class="rg-name">${esc(r.name)}</span>
         <span class="rg-opp">${right}</span>
@@ -897,12 +898,7 @@ function wvRenderTable() {
       : `<tr><td style="font-family:var(--font-head),serif;color:var(--cream);">#${row.rank}</td><td>${nameCell}</td><td>${posHtml}</td><td style="font-family:var(--font-head),serif;color:var(--cream);">${row.availCount}</td>${projCell(row)}</tr>`;
 
     const colSpan = cols.length;
-    const expandRow = isExp ? `<tr class="rs-expand-row"><td colspan="${colSpan}">
-      <div class="rs-expand-inner">
-        <div class="rs-expand-title">Available In</div>
-        <div class="rs-expand-leagues">${row.leagues.map(l => `<span class="rs-expand-tag">${esc(l.lgName)}</span>`).join('')}</div>
-      </div>
-    </td></tr>` : '';
+    const expandRow = wvExpandRow(row, colSpan);
 
     return mainRow + expandRow;
   }).join('');
@@ -923,8 +919,13 @@ function wvSort(col) {
   wvRedrawBody();
 }
 
+// Opening a player starts the claim panel (app/claims.js). Not while one is
+// sending: the panel on screen is the only record of what went out.
 function wvToggle(pid) {
+  if (WC.step === 'sending') return;
   WV.expandedKey = WV.expandedKey === pid ? null : pid;
+  if (WV.expandedKey) wcStart(pid, wvOneLeague());
+  else wcStop();
   wvRedrawBody();
 }
 
