@@ -400,8 +400,8 @@ details.pos-group[open] > summary .pos-group-toggle { transform: rotate(90deg); 
   <script src="/shared-auth.js?v=20261212"></script>
 <script src="/shared-core.js?v=20261209"></script>
 <script src="/shared-utils.js?v=20261216"></script>
-<script src="/matchup-tracker.js?v=20261209b"></script>
-<script src="/league-matchups.js?v=20261209b"></script>
+<script src="/matchup-tracker.js?v=20261216"></script>
+<script src="/league-matchups.js?v=20261216"></script>
 <script>
 // ── Constants ─────────────────────────────────────────────────────────────────
 const API = SH_API;
@@ -553,12 +553,14 @@ function renderLeagueTable() {
   const el = document.getElementById('rfm-scope');
   if (!el) return;
   if (!S.leagues.length) { el.innerHTML = '<span>No leagues found for this season.</span>'; return; }
-  const contending = S.leagues.filter(lg => S.prefs[lg.league_id]?.contender !== false);
+  // Leagues I'm idle in this week (playoff bye) are left out of every score below.
+  const byes = new Set((S.matchupResults || []).filter(r => r.bye).map(r => r.league.league_id));
+  const contending = S.leagues.filter(lg => S.prefs[lg.league_id]?.contender !== false && !byes.has(lg.league_id));
   const stake = contending.reduce((a, lg) => a + (+S.prefs[lg.league_id]?.value || 0), 0);
   const link = S.auth
     ? `<a class="rfm-scope-link" href="${PREFS_SETUP_URL}">Set up contending leagues →</a>`
     : `<a class="rfm-scope-link" href="#" onclick="SharedAuth.openModal();return false;">Sign in to choose contending leagues →</a>`;
-  el.innerHTML = `<span>Rooting across <strong>${contending.length}</strong> of ${S.leagues.length} leagues${stake ? ` · <strong>$${stake.toLocaleString()}</strong> at stake` : ''}</span>${link}`;
+  el.innerHTML = `<span>Rooting across <strong>${contending.length}</strong> of ${S.leagues.length} leagues${stake ? ` · <strong>$${stake.toLocaleString()}</strong> at stake` : ''}${byes.size ? ` · ${byes.size} with no game this week, not counted` : ''}</span>${link}`;
 }
 
 // ── Week Controls ─────────────────────────────────────────────────────────────
@@ -617,6 +619,7 @@ async function loadMatchups() {
     S.loadedWeek     = week;
     S.at             = Date.now();
 
+    renderLeagueTable();   // now knows this week's byes
     renderGameCards();
     renderPlayersSection();
   } catch (e) {
@@ -647,6 +650,7 @@ async function refreshScores() {
     S.matchupResults = results;
     S.at = Date.now();
 
+    renderLeagueTable();
     rfmKeepOpen(() => { renderGameCards(); renderPlayersSection(); });
   } finally {
     if (seq === S.loadSeq) {
@@ -724,7 +728,8 @@ function processGames() {
 
   const gameData = {};
 
-  for (const { league, myMatchup, oppMatchup } of S.matchupResults) {
+  for (const { league, myMatchup, oppMatchup, bye } of S.matchupResults) {
+    if (bye) continue;   // nothing rides on a bye lineup
     const pref     = S.prefs[league.league_id] || { value: 0, contender: true };
     const isBB     = league.settings?.best_ball === 1;
     const myPids   = (isBB ? myMatchup.players   : myMatchup.starters)   || [];
@@ -796,6 +801,7 @@ function renderGameCards() {
     // "your leagues have no rostered starters this week".
     const noNflSchedule = !S.nflGames.length;
     const noMatchups = !S.matchupResults.length;
+    const allByes = !noMatchups && S.matchupResults.every(r => r.bye);
     const noStarters = !noMatchups && S.matchupResults.every(r => {
       const isBB = r.league?.settings?.best_ball === 1;
       return !((isBB ? r.myMatchup?.players : r.myMatchup?.starters) || []).some(pid => pid && pid !== '0');
@@ -805,6 +811,8 @@ function renderGameCards() {
       msg = `ESPN isn't serving the NFL game schedule for Week ${S.week} of the ${S.season} season yet. Try again closer to kickoff.`;
     } else if (noMatchups) {
       msg = `None of your contending leagues have a Week ${S.week} matchup yet (schedules may not be posted). Check the league checkboxes above.`;
+    } else if (allByes) {
+      msg = `You have no game in any contending league in Week ${S.week} (playoff byes), so there's nobody to root for.`;
     } else if (noStarters) {
       msg = `Your contending leagues have no starters set for Week ${S.week} yet (rosters may not be drafted, or lineups aren't locked in).`;
     } else {

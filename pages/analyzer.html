@@ -2449,7 +2449,7 @@
     AZ_LIVE.loading = true; AZ_LIVE.err = null; azRedraw();
     try {
       await Promise.all([
-        typeof lmLine === 'function' ? null : azLoadScript('/matchup-tracker.js?v=20261209b'),
+        typeof lmLine === 'function' ? null : azLoadScript('/matchup-tracker.js?v=20261216'),
         typeof mnmRemainingFrac === 'function' ? null : azLoadScript('/miracle.js?v=20261117'),
       ]);
       AZ_LIVE.data = await azLiveFetch(fresh);

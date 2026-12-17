@@ -192,11 +192,12 @@ function lmSummary(rows) {
 // for). With no $ set anywhere it's 100 if I start him somewhere, else 0.
 // ONE definition: Root For Me's game cards and the Scoreboard's lineups both
 // read it. `results` are fetchLeagueMatchup() rows; best ball counts the whole
-// roster, as it scores whoever comes out best.
+// roster, as it scores whoever comes out best. A playoff bye (`r.bye`) counts for nothing.
 // → {pid: {score, mine, theirs}} (counts of matchups on each side).
 function lmRootScores(results, prefs) {
   const acc = {};
   for (const r of results || []) {
+    if (r.bye) continue;
     const pref = prefs?.[r.league?.league_id];
     if (!pref?.contender) continue;
     const value = +pref.value || 0;

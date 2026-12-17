@@ -4,6 +4,15 @@
 // espnSettings, rid, espnSkips, leagues) and `API`, which both pages define the
 // same way. A row is {league, myMatchup, oppMatchup, scoring, allMatchups?, oppName?};
 // an ESPN side carries `line` (every starter, resolved or not) besides `starters`.
+// `bye: true` = a playoff week I have no game in (first-round bye, or out with no
+// consolation game): nothing rides on that lineup, so root scores skip it.
+
+// Sleeper's shapes (MFL and Yahoo included): no matchup_id once the playoffs start.
+// Points-only and guillotine leagues have playoff_week_start 0, so they never count.
+function lmPlayoffBye(league, matchup, week) {
+  const start = +league?.settings?.playoff_week_start || 0;
+  return start > 0 && +week >= start && matchup?.matchup_id == null;
+}
 
 async function loadEspnLeagues() {
   if (!S.auth) return;
@@ -82,11 +91,13 @@ async function fetchLeagueMatchup(league, week = S.week, fresh = false) {
   // A cached id that no longer finds me gets re-read from /rosters next time.
   if (!myMatchup) { if (known != null) { delete S.rid[lgId]; ridSave(); } return null; }
 
-  const oppMatchup = (matchups || []).find(m =>
+  // Every idle team has matchup_id null, so null must never match null: that paired
+  // me with whichever other team was also on a bye.
+  const oppMatchup = myMatchup.matchup_id == null ? null : (matchups || []).find(m =>
     m.matchup_id === myMatchup.matchup_id && m.roster_id !== rid
   );
 
-  return { league, myMatchup, oppMatchup: oppMatchup || null, scoring: league.scoring_settings || {}, allMatchups: matchups || [] };
+  return { league, bye: lmPlayoffBye(league, myMatchup, week), myMatchup, oppMatchup: oppMatchup || null, scoring: league.scoring_settings || {}, allMatchups: matchups || [] };
 }
 
 async function fetchEspnLeagueMatchup(league, week = S.week) {
@@ -156,6 +167,8 @@ async function fetchEspnLeagueMatchup(league, week = S.week) {
     const opp = parseRoster(oppTeam);
     return {
       league,
+      // ESPN lists a playoff bye as a game with only one team in it.
+      bye: !oppTeam && !!matchup.playoffTierType && matchup.playoffTierType !== 'NONE',
       myMatchup:  { starters: my.starters,  players: my.starters,  players_points: my.players_points, points: my.total, line: my.line, bench: my.bench },
       oppMatchup: oppTeam ? { starters: opp.starters, players: opp.starters, players_points: opp.players_points, points: opp.total, line: opp.line, bench: opp.bench } : null,
       oppName: oppTeam ? shEspnLabel(d, oppTeam) || null : null,

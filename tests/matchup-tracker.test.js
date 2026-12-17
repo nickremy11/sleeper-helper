@@ -29,6 +29,36 @@ test('best ball counts the whole roster', () => {
   assert.strictEqual(r['3'].score, 100);
 });
 
+test('a playoff bye counts for nothing', () => {
+  const prefs = { a: { value: 10, contender: true }, b: { value: 90, contender: true } };
+  const r = lmRootScores([row('a', ['2'], ['1']), { ...row('b', ['1', '3'], []), bye: true }], prefs);
+  assert.strictEqual(r['1'].score, 0);
+  assert.strictEqual(r['3'], undefined);
+});
+
+// league-matchups.js is a plain page script: run it in a context with a mocked fetch.
+async function readWeek(settings, matchups, week) {
+  const ctx = require('node:vm').createContext({
+    API: '', S: { userId: 'me', season: '2026', week, rid: { L: 1 }, leagues: [] },
+    localStorage: { setItem() {}, getItem: () => null }, fetch: async () => ({ json: async () => matchups }),
+  });
+  require('node:vm').runInContext(
+    require('node:fs').readFileSync(require('node:path').join(__dirname, '../pages/league-matchups.js'), 'utf8'), ctx);
+  return ctx.fetchLeagueMatchup({ league_id: 'L', settings }, week);
+}
+
+test('idle playoff teams are a bye, never each other\'s opponent', async () => {
+  const idle = [{ roster_id: 1, matchup_id: null }, { roster_id: 2, matchup_id: null }];
+  const bye = await readWeek({ playoff_week_start: 15 }, idle, 15);
+  assert.strictEqual(bye.bye, true);
+  assert.strictEqual(bye.oppMatchup, null);
+  assert.strictEqual((await readWeek({ playoff_week_start: 15 }, idle, 14)).bye, false);
+  assert.strictEqual((await readWeek({ playoff_week_start: 0 }, idle, 15)).bye, false);
+  const game = await readWeek({ playoff_week_start: 15 }, [{ roster_id: 1, matchup_id: 4 }, { roster_id: 2, matchup_id: 4 }], 15);
+  assert.strictEqual(game.bye, false);
+  assert.strictEqual(game.oppMatchup.roster_id, 2);
+});
+
 const { lmLine, lmProjectSide, lmFillOptimal } = require('../pages/matchup-tracker.js');
 
 test('an Out player projects nothing and is neither live nor to go', () => {
