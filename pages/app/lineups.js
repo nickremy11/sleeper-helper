@@ -1236,7 +1236,7 @@ function luFaHtml(fix) {
     ${ups.map(u => {
       const p = S.players[u.pid] || {};
       return `<div class="diff-row">
-        <span class="diff-slot">${esc(u.slot)}</span>
+        <span class="diff-slot">${luSlotChip(u.slot)}</span>
         <span style="color:var(--parchment);flex:1;">
           <span style="color:var(--c-amber);">${esc(luPlayerName(u.pid))}</span>
           <span style="color:var(--brown-light);font-size:0.75rem;"> ${esc(u.pos)}${p.team ? ' · ' + esc(p.team) : ''} · FA</span>
@@ -1285,6 +1285,14 @@ function luSummaryMeta(fix, idx) {
   return `<span id="lc-meta-${idx}" class="lc-meta" data-level="${st.level}" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">${reason}${pts}${doubt}${fa}${badge}</span>`;
 }
 
+// A lineup slot as a position chip — the .rs-pos palette (shared-styles.css) and the
+// short labels the Trade Analyzer's lineups use (slotCls / slotLabel there).
+const LU_SLOT_LABEL = { SUPER_FLEX: 'SF', IDP_FLEX: 'IDP', WRRB_FLEX: 'W/R', REC_FLEX: 'W/T' };
+function luSlotChip(slot) {
+  const cls = SLOT_ELIG[slot] ? (slot === 'IDP_FLEX' ? 'IDP' : '') : luNormPos(slot) || '';
+  return `<span class="rs-pos${cls ? ' rs-pos-' + cls : ''}">${esc(LU_SLOT_LABEL[slot] || slot)}</span>`;
+}
+
 // Render the slot rows for a card. mode 'current' shows live starters with proj
 // points; mode 'diff' shows each change inline (strikethrough → replacement).
 function luBodyRows(fix, mode) {
@@ -1297,18 +1305,17 @@ function luBodyRows(fix, mode) {
   // Season-to-date PPG, scored to THIS league's settings — fix.scoringSettings is
   // the league's real scoring for both sources (ESPN's parsed via
   // crParseEspnScoring), so no branching is needed here any more than in
-  // luPlayerPts. Carries its own "ppg" suffix because the lineup rows have no
-  // header row, and two bare numbers side by side would be ambiguous. Empty for
+  // luPlayerPts. Empty for
   // anyone who hasn't played, so a bye week or a rookie yet to debut leaves the
   // gap rather than claiming 0.0.
   const ppgCell = pid => {
     const v = playerSeasonPpg(pid, pc.scoring);
-    if (v === null) return '';
+    if (v === null) return '<span class="diff-ppg"></span>';
     const gp = playerSeasonGp(pid);
-    return `<span class="diff-ppg" title="Season PPG in this league's scoring — ${v.toFixed(1)} over ${gp} game${gp === 1 ? '' : 's'} played">${v.toFixed(1)}<em>ppg</em></span>`;
+    return `<span class="diff-ppg" title="Season PPG in this league's scoring — ${v.toFixed(1)} over ${gp} game${gp === 1 ? '' : 's'} played">${v.toFixed(1)}</span>`;
   };
 
-  // Sheet ranks, between the name and the projection. Rendered only when a sheet
+  // Sheet ranks, between the matchup and the PPG. Rendered only when a sheet
   // is loaded — with no sheet every row would carry two empty columns.
   // Flex rank is genuinely absent for QB/K/DEF (the sheet's FLEX block doesn't
   // list them), so a blank there is correct rather than missing data.
@@ -1323,18 +1330,37 @@ function luBodyRows(fix, mode) {
          + `<span class="diff-rank diff-flex" title="${luUseTep(pc) ? 'TEP flex rank on the sheet (this league scores TE premium)' : 'Flex rank on the sheet'}">${esc(fr)}</span>`;
   };
 
-  return fix.rosterPositions.map((slot, i) => {
+  // One grid for the header and every row (.lc-row): Slot · Player · Team · Matchup ·
+  // Pos rank · Flex rank · PPG · Proj · caret. The rank columns exist only with a sheet.
+  const cls = 'diff-row lc-row' + (haveRanks ? ' ranks' : '') + (mode === 'diff' ? ' lc-diff' : '');
+  const cells = pid => {
+    const team = LU_ESPN_TEAM[pid] || S.players[pid]?.team || '';
+    return `<span class="lc-team">${esc(team)}</span>
+      <span class="lc-mu">${luGameBits(pid, fix)}</span>
+      ${rankCells(pid)}
+      ${ppgCell(pid)}`;
+  };
+  const head = `<div class="${cls} lc-hdr">
+      <span>Slot</span><span class="lc-nm">Player</span><span class="lc-team">Team</span><span class="lc-mu">Matchup</span>
+      ${haveRanks ? '<span class="diff-rank">Pos rank</span><span class="diff-rank diff-flex">Flex rank</span>' : ''}
+      <span class="diff-ppg" title="Season-to-date PPG in this league's scoring">PPG</span><span class="diff-pts">Proj</span><span class="diff-caret"></span>
+    </div>`;
+
+  return head + fix.rosterPositions.map((slot, i) => {
     const cur = String(fix.starters[i] || '0');
     const pr  = String(prop[i] || '0');
     if (mode === 'diff' && cur !== pr) {
-      return `<div class="diff-row" style="background:rgba(95,174,95,0.07);">
-        <span class="diff-slot">${esc(slot)}</span>
-        <span style="color:var(--parchment);flex:1;">
+      // Team, matchup, ranks and PPG are the incoming player's.
+      return `<div class="${cls}" style="background:rgba(95,174,95,0.07);">
+        <span class="diff-slot">${luSlotChip(slot)}</span>
+        <span class="lc-nm">
           <span style="color:var(--c-red);text-decoration:line-through;">${esc(luPlayerName(cur))}</span>
           <span style="color:var(--brown-light);"> → </span>
           <span style="color:var(--c-green);">${esc(luPlayerName(pr))}</span>
         </span>
-        <span style="color:var(--brown-light);font-size:0.8rem;white-space:nowrap;flex-shrink:0;">${have ? luPlayerPts(cur, pc).toFixed(1) : '–'} <span style="color:var(--c-green);">→ ${have ? luPlayerPts(pr, pc).toFixed(1) : '–'}</span></span>
+        ${cells(pr)}
+        <span class="diff-pts"><span class="lc-was" style="color:var(--brown-light);">${have ? luPlayerPts(cur, pc).toFixed(1) : '–'} → </span>${have ? luPlayerPts(pr, pc).toFixed(1) : '–'}</span>
+        <span class="diff-caret"></span>
       </div>`;
     }
     const pid  = mode === 'diff' ? pr : cur;
@@ -1345,15 +1371,12 @@ function luBodyRows(fix, mode) {
     // describe what WOULD be set, not what is.
     const click = mode !== 'diff' && idx >= 0;
     const open  = click && luSlotOpen(fix, i);
-    return `<div class="diff-row${click ? ' diff-click' : ''}${open ? ' slot-open' : ''}"${lock ? ' style="opacity:0.62;"' : ''}${click ? ` onclick="luToggleSlot(${idx},${i})"` : ''}>
-      <span class="diff-slot">${esc(slot)}</span>
-      <span style="color:var(--parchment);flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${lock ? '<span title="Game has started — this slot is locked" style="color:var(--brown-light);">🔒 </span>' : ''}${esc(luPlayerName(pid))}${inj ? ' ' + inj : ''}</span>
-      ${luGameBits(pid, fix)}
-      ${rankCells(pid)}
-      <span style="flex:1;"></span>
-      ${ppgCell(pid)}
+    return `<div class="${cls}${click ? ' diff-click' : ''}${open ? ' slot-open' : ''}"${lock ? ' style="opacity:0.62;"' : ''}${click ? ` onclick="luToggleSlot(${idx},${i})"` : ''}>
+      <span class="diff-slot">${luSlotChip(slot)}</span>
+      <span class="lc-nm">${lock ? '<span title="Game has started — this slot is locked" style="color:var(--brown-light);">🔒 </span>' : ''}${esc(luPlayerName(pid))}${inj ? ' ' + inj : ''}</span>
+      ${cells(pid)}
       ${ptsCell(pid)}
-      ${click ? `<span class="diff-caret" title="Show every player who could take this slot">${open ? '▾' : '▸'}</span>` : ''}
+      <span class="diff-caret"${click ? ` title="Show every player who could take this slot">${open ? '▾' : '▸'}` : '>'}</span>
     </div>${open ? luSlotOptionsHtml(fix, idx, i) : ''}`;
   }).join('');
 }
@@ -2212,7 +2235,7 @@ function lswLeagueBlock(t) {
   const head = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 12px;background:var(--brown-mid);">
       <span style="font-family:var(--font-head),serif;font-weight:700;font-size:0.9rem;color:var(--cream);">${esc(fix.leagueName)}</span>
       ${luReadOnly(fix) ? `<span style="font-family:var(--font-display),serif;font-size:0.62rem;letter-spacing:0.1em;color:var(--gold-light);">${luPlatform(fix)}</span>` : ''}
-      <span class="diff-slot" style="flex:0 0 auto;">${esc(t.slot)}</span>
+      <span class="diff-slot" style="flex:0 0 auto;">${luSlotChip(t.slot)}</span>
       ${!applied && !pick && cands.length ? `<span style="font-size:0.65rem;color:var(--parchment);">${cands.length} on the bench — pick one</span>` : ''}
       ${state === 'ok'   ? `<span style="font-size:0.65rem;color:var(--c-green);">✓ applied</span>` : ''}
       ${state === 'fail' ? `<span style="font-size:0.65rem;color:var(--c-red);">✗ failed</span>` : ''}
@@ -2228,7 +2251,7 @@ function lswLeagueBlock(t) {
     // recomputed — LSW.applied keeps the human-readable summary of what was sent.
     const summary = LSW.applied[t.leagueId] || [];
     return `<div class="lsw-league">${head}
-      ${summary.map(m => `<div class="diff-row"><span class="diff-slot">${esc(m.slot)}</span>
+      ${summary.map(m => `<div class="diff-row"><span class="diff-slot">${luSlotChip(m.slot)}</span>
         <span style="color:var(--parchment);flex:1;"><span style="color:var(--c-red);text-decoration:line-through;">${esc(m.from)}</span>
         <span style="color:var(--brown-light);"> → </span><span style="color:var(--c-green);">${esc(m.to)}</span></span>
       </div>`).join('')}
@@ -2253,7 +2276,7 @@ function lswLeagueBlock(t) {
   const plan = pick ? cands.find(c => c.pid === String(pick)) : null;
   const chosenRow = plan
     ? plan.moves.map(([k, into]) => `<div class="diff-row" style="background:rgba(95,174,95,0.07);">
-         <span class="diff-slot">${esc(fix.rosterPositions[k])}</span>
+         <span class="diff-slot">${luSlotChip(fix.rosterPositions[k])}</span>
          <span style="color:var(--parchment);flex:1;">
            <span style="color:var(--c-red);text-decoration:line-through;">${esc(luPlayerName(fix.starters[k]))}</span>
            <span style="color:var(--brown-light);"> → </span>
@@ -2524,7 +2547,7 @@ function lswBenchLeagueBlock(t) {
   const head = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 12px;background:var(--brown-mid);">
       <span style="font-family:var(--font-head),serif;font-weight:700;font-size:0.9rem;color:var(--cream);">${esc(fix.leagueName)}</span>
       ${luReadOnly(fix) ? `<span style="font-family:var(--font-display),serif;font-size:0.62rem;letter-spacing:0.1em;color:var(--gold-light);">${luPlatform(fix)}</span>` : ''}
-      <span class="diff-slot" style="flex:0 0 auto;">BN</span>
+      <span class="diff-slot" style="flex:0 0 auto;">${luSlotChip('BN')}</span>
       ${state === 'ok'   ? `<span style="font-size:0.65rem;color:var(--c-green);">✓ applied</span>` : ''}
       ${state === 'fail' ? `<span style="font-size:0.65rem;color:var(--c-red);">✗ failed</span>` : ''}
       <span style="margin-left:auto;display:flex;gap:8px;align-items:center;">
@@ -2535,7 +2558,7 @@ function lswBenchLeagueBlock(t) {
 
   if (state === 'ok') {
     return `<div class="lsw-league">${head}
-      ${(LSW.bApplied[t.leagueId] || []).map(m => `<div class="diff-row"><span class="diff-slot">${esc(m.slot)}</span>
+      ${(LSW.bApplied[t.leagueId] || []).map(m => `<div class="diff-row"><span class="diff-slot">${luSlotChip(m.slot)}</span>
         <span style="color:var(--parchment);flex:1;"><span style="color:var(--c-red);text-decoration:line-through;">${esc(m.from)}</span>
         <span style="color:var(--brown-light);"> → </span><span style="color:var(--c-green);">${esc(m.to)}</span></span>
       </div>`).join('')}
@@ -2546,7 +2569,7 @@ function lswBenchLeagueBlock(t) {
   const chosen = pick ? opts.find(o => o.out === String(pick)) : null;
   const chosenRow = chosen
     ? chosen.plan.moves.map(([k, into]) => `<div class="diff-row" style="background:rgba(95,174,95,0.07);">
-         <span class="diff-slot">${esc(fix.rosterPositions[k])}</span>
+         <span class="diff-slot">${luSlotChip(fix.rosterPositions[k])}</span>
          <span style="color:var(--parchment);flex:1;">
            <span style="color:var(--c-red);text-decoration:line-through;">${esc(luPlayerName(fix.starters[k]))}</span>
            <span style="color:var(--brown-light);"> → </span>
@@ -2571,7 +2594,7 @@ function lswBenchLeagueBlock(t) {
     const landSlot = fix.rosterPositions[o.plan.moves[o.plan.moves.length - 1][0]];
     const myLbl = lswRankLabel(LSW.pid, landSlot, false, pc);
     const sub = [
-      `<span class="diff-slot" style="font-size:0.58rem;padding:0 4px;margin-right:4px;">${esc(o.slot)}</span>`,
+      `<span class="diff-slot" style="font-size:0.58rem;padding:0 4px;margin-right:4px;">${luSlotChip(o.slot)}</span>`,
     ].join('');
     const via = o.plan.via
       ? `<span style="display:block;font-size:0.6rem;color:var(--gold-light);">↳ ${esc(luPlayerName(o.plan.via.pid))} moves ${esc(o.plan.via.slot)} → ${esc(o.slot)}, he takes ${esc(landSlot)}${myLbl ? ' as ' + esc(myLbl) : ''}</span>`

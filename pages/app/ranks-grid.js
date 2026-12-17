@@ -449,7 +449,7 @@ function rgSwapHtml(fix, pid) {
     const via = o.plan.via
       ? `<span style="display:block;font-size:0.6rem;color:var(--gold-light);">↳ ${esc(luPlayerName(o.plan.via.pid))} moves ${esc(o.plan.via.slot)} → ${esc(o.slot)}, he takes ${esc(landSlot)}${myLbl ? ' as ' + esc(myLbl) : ''}</span>`
       : (myLbl && luSlotKind(o.slot) !== 'dedicated' ? `<span style="display:block;font-size:0.6rem;color:var(--gold-light);">he'd be ${esc(myLbl)} here</span>` : '');
-    const tag = `<span class="diff-slot" style="font-size:0.58rem;padding:0 4px;margin-right:4px;">${esc(o.slot)}</span>`;
+    const tag = `<span class="diff-slot" style="font-size:0.58rem;padding:0 4px;margin-right:4px;">${luSlotChip(o.slot)}</span>`;
     const row = luOptRow(fix, o.out, { landSlot: o.slot, tag, via, action: btn(o.slotIdx, pid, '⇄ Swap') });
     return o.out === '0' ? row.replace(esc(luPlayerName('0')), '<i style="color:var(--brown-light);">empty slot</i>') : row;
   }).join('');

@@ -230,10 +230,9 @@ footer a:hover { color: var(--gold); }
 .lineup-card[open] > summary { background: rgba(var(--tint),0.03); border-bottom-color: var(--gold); }
 .diff-row { display: flex; align-items: center; gap: 6px; padding: 7px 16px; font-family: var(--font-body), serif; font-size: 0.9rem; border-bottom: 1px solid var(--rule); flex-wrap: wrap; }
 .diff-slot { font-family: var(--font-display), serif; font-size: 0.62rem; letter-spacing: 0.12em; color: var(--brown-light); width: 72px; flex-shrink: 0; }
+.diff-slot .rs-pos { font-size: 0.62rem; letter-spacing: 0.04em; padding: 2px 4px; min-width: 42px; text-align: center; }
 /* Sheet ranks on a lineup row. Two cells, not one: a positional rank and a flex
-   rank are different scales and collapsing them would imply they're comparable.
-   No min-width here on purpose — they sit directly after the name rather than
-   in their own right-aligned columns, so they read as part of the player. */
+   rank are different scales and collapsing them would imply they're comparable. */
 .diff-rank { font-size: 0.82rem; flex-shrink: 0; color: var(--gold-light); }
 .diff-opp { font-size: 0.75rem; flex-shrink: 0; color: var(--brown-light); white-space: nowrap; letter-spacing: 0.02em; }
 .diff-gtime { font-size: 0.7rem; flex-shrink: 0; color: var(--brown-light); white-space: nowrap; opacity: 0.85; }
@@ -248,10 +247,30 @@ footer a:hover { color: var(--gold); }
 /* Season PPG sits immediately left of the projection — what he HAS done beside
    what he's projected to do. Deliberately parchment rather than gold: the gold
    numbers are this week's call (ranks + projection), and an actual average is
-   context for them, not a fourth input to weigh equally. The inline unit is what
-   keeps two adjacent bare numbers legible on a card with no header row. */
+   context for them, not a fourth input to weigh equally. */
 .diff-ppg { font-size: 0.82rem; min-width: 52px; text-align: right; flex-shrink: 0; color: var(--parchment); }
-.diff-ppg em { font-style: normal; font-size: 0.65rem; letter-spacing: 0.04em; color: var(--brown-light); margin-left: 2px; }
+/* Lineup card rows: one grid for the header and every row, so the columns line up. */
+.lc-row { display: grid; column-gap: 10px; grid-template-columns: 72px minmax(0,2.4fr) minmax(40px,.6fr) minmax(140px,1.5fr) minmax(44px,.6fr) var(--lc-proj, minmax(52px,.7fr)) 10px; }
+.lc-row.ranks { grid-template-columns: 72px minmax(0,2.4fr) minmax(40px,.6fr) minmax(140px,1.5fr) minmax(66px,.7fr) minmax(70px,.7fr) minmax(44px,.6fr) var(--lc-proj, minmax(52px,.7fr)) 10px; }
+.lc-row .diff-ppg, .lc-row .diff-pts { min-width: 0; }
+.lc-row.lc-diff { --lc-proj: 96px; }   /* room for old → new */
+.lc-row.lc-diff .diff-pts { white-space: nowrap; }
+.lc-nm { color: var(--parchment); min-width: 0; overflow-wrap: anywhere; }
+.lc-team { color: var(--brown-light); font-size: 0.78rem; }
+.lc-mu { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.lc-hdr { padding-top: 5px; padding-bottom: 5px; }
+.lc-hdr > span { font-family: var(--font-display), serif; font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--gold); white-space: nowrap; }
+@media (max-width: 760px) {
+  /* Phone: two lines. Name, PPG and projection on top; team, matchup and ranks under. */
+  .lc-row, .lc-row.ranks { grid-template-columns: 50px 30px 62px 46px minmax(0,1fr) 36px 36px 10px; column-gap: 6px; row-gap: 1px; }
+  .lc-was { display: none; }
+  .lc-row > :first-child { grid-area: 1 / 1; }
+  .lc-row .lc-nm { grid-area: 1 / 2 / 2 / 6; }
+  .lc-row .diff-ppg { grid-area: 1 / 6; } .lc-row .diff-pts { grid-area: 1 / 7; } .lc-row .diff-caret { grid-area: 1 / 8; }
+  .lc-row .lc-team { grid-area: 2 / 2; } .lc-row .lc-mu { grid-area: 2 / 3; }
+  .lc-row .diff-rank { grid-area: 2 / 4; } .lc-row .diff-rank.diff-flex { grid-area: 2 / 5; }
+  .lc-hdr .lc-team, .lc-hdr .lc-mu, .lc-hdr .diff-rank { display: none; }
+}
 /* Click a lineup row to open every replacement the slot could take. The caret is
    the only affordance on the row itself, so it stays visible rather than
    appearing on hover — on a card with 10 rows a hover-only hint is never found. */
@@ -290,13 +309,13 @@ footer a:hover { color: var(--gold); }
 .lsw-bar > span:first-child { font-size: 0.85rem !important; letter-spacing: 0.1em !important; text-transform: uppercase; }
 .lsw-bar input { background: var(--card) !important; color: var(--ink) !important; border: none !important; padding: 9px 12px !important; border-radius: 6px !important; font-size: 0.9rem !important; }
 .lsw-bar input::placeholder { color: var(--card-muted); }
-.lc-opts { background: rgba(0,0,0,0.22); border-bottom: 1px dashed rgba(var(--tint),0.07); }
+.lc-opts { background: rgba(var(--tint),0.05); border-bottom: 1px dashed rgba(var(--tint),0.07); }
 .lc-opts-empty { padding: 8px 16px; font-size: 0.68rem; color: var(--c-amber); }
 .lc-opts-note { padding: 6px 16px; font-size: 0.6rem; color: var(--brown-light); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .lc-opts-list { max-height: 320px; overflow-y: auto; }
 .lc-opt { display: flex; align-items: center; gap: 8px; padding: 5px 16px; font-family: var(--font-body), serif; font-size: 0.85rem; border-bottom: 1px dashed rgba(var(--tint),0.06); }
 .lc-opt:last-child { border-bottom: none; }
-.lc-opt.hdr { font-family: var(--font-display), serif; font-size: 0.62rem; letter-spacing: 0.12em; color: var(--gold); text-transform: uppercase; background: rgba(0,0,0,0.25); }
+.lc-opt.hdr { font-family: var(--font-display), serif; font-size: 0.62rem; letter-spacing: 0.12em; color: var(--gold); text-transform: uppercase; background: rgba(var(--tint),0.07); }
 .lc-opt.hdr span { color: var(--gold); font-size: inherit; }
 /* The player currently in the slot, kept at the top as the baseline every row
    below is being compared against — the whole point of opening the list. */
@@ -524,11 +543,11 @@ footer a:hover { color: var(--gold); }
   [id^="lc-meta-"] { justify-content: flex-start !important; }
   .diff-row { padding: 7px 12px; }
   .diff-slot { width: 56px; }
-  .diff-ppg { min-width: 34px; }
-  .diff-ppg em { display: none; }
   .lu-counts { flex: 1 1 100%; flex-wrap: wrap; gap: 8px 18px; }
   :has(> .lu-counts) { flex-wrap: wrap; }
-  .lc-opt { padding: 5px 12px; gap: 6px; }
+  /* Options list: the name on its own line, so the numbers and Start button fit. */
+  .lc-opt { padding: 5px 12px; gap: 2px 6px; flex-wrap: wrap; }
+  .lc-opt-name, .lsw-panel .lc-opt-name { flex: 1 1 100%; }
   .lc-opt-pos { width: 22px; }
   .lc-opt-team { width: 28px; }
   .lc-opt-mu { width: 58px; gap: 0 6px; }
@@ -538,7 +557,7 @@ footer a:hover { color: var(--gold); }
   .lsw-cand.hdr, .lc-opt.hdr { letter-spacing: 0; font-size: 0.6rem; }
   .lc-opt-num { width: 30px; }
   .lc-opt-act:empty { display: none; }
-  .lc-opt-act { width: 40px; }
+  .lc-opt-act { width: 64px; }
 
   /* Rostership: freeze the Player column, drop Exp, tighten */
   .rs-table { font-size: 0.86rem; }
@@ -1051,8 +1070,8 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 <script src="/app/waivers.js?v=20261215"></script>
 <script src="/app/claims.js?v=20261215"></script>
 <script src="/app/ir-swap.js?v=20261216"></script>
-<script src="/app/lineups.js?v=20261216b"></script>
-<script src="/app/ranks-grid.js?v=20261216"></script>
+<script src="/app/lineups.js?v=20261216d"></script>
+<script src="/app/ranks-grid.js?v=20261216b"></script>
 <script src="/app/roi.js?v=20261209d"></script>
 <script src="/app/guide.js?v=20261216"></script>
 <script src="/app/drafts.js?v=20261209"></script>
