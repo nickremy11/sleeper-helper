@@ -1547,7 +1547,7 @@ async function luSlotSwap(idx, slotIdx, pid) {
     if (meta) meta.outerHTML = luSummaryMeta(fix, idx);
     const box = document.getElementById('lc-opt-' + idx);
     if (box) box.innerHTML = `<div style="padding:6px 16px;font-size:0.65rem;color:${ok ? 'var(--c-green)' : 'var(--c-amber)'};">${ok
-      ? '✓ ' + esc(luPlayerName(pid)) + ' is now starting at ' + esc(fix.rosterPositions[slotIdx])
+      ? '✓ ' + esc(luPlayerName(pid)) + ' is now starting at ' + esc(fix.rosterPositions[slotIdx]) + esc(luIrNote(fix))
       : '⚠ saved but Sleeper returned a different lineup'}</div>`;
     return ok;
   } catch (e) {
@@ -1611,8 +1611,43 @@ function revertLineupView(idx) {
 // Write one starters array to Sleeper and fold the result back into the fixture.
 // Returns true when Sleeper echoed the exact lineup we sent. Shared by the card's
 // Apply button and by the injury-swap panel, which builds its own starters array.
+// A player stuck on IR who no longer qualifies blocks the write, so that is checked —
+// and the swap offered — first (app/ir-swap.js). fix._ir = already answered (bulk).
 async function luPutStarters(fix, prop) {
-  const res    = await setLineup(fix.leagueId, fix.rosterId, LU.week, prop);
+  let answer = fix._ir || null, chk = null;
+  fix._ir = null; fix._irNote = null;
+  const offer = async () => {
+    chk = chk || await luIrFresh(fix, prop).catch(() => null);
+    if (!chk || chk.why) return;                     // nothing wrong, or nothing to offer
+    const ans = await luIrAsk([{ fix, chk }]);
+    if (!ans) throw new Error('Cancelled: nothing was changed');
+    answer = { moves: ans[0] };
+  };
+  // Write, making the agreed IR move first. If only the lineup then fails, say the
+  // IR move did go through.
+  const write = async () => {
+    if (answer?.moves) await luIrApply(fix, answer.moves, prop);
+    try { return await setLineup(fix.leagueId, fix.rosterId, LU.week, prop); }
+    catch (e) {
+      const moved = luIrNote(fix);
+      throw moved ? new Error(`${e.message}${moved} (that part went through)`) : e;
+    }
+  };
+
+  if (!answer && luIrSuspect(fix, prop)) await offer();
+  let res;
+  try {
+    res = await write();
+  } catch (e) {
+    if (answer) throw e;                             // already asked
+    // Our injury list can be behind Sleeper's: look again before giving up.
+    if (!chk) { try { chk = await luIrFresh(fix, prop); } catch (_) {} }
+    if (!chk) throw e;
+    if (chk.why) throw new Error(`${e.message} (${luIrWhy(fix, chk)})`);
+    await offer();
+    if (!answer?.moves) throw e;
+    res = await write();
+  }
   const echoed = (res?.starters || []).map(String);
   const ok     = echoed.length === prop.length && echoed.every((p, i) => p === String(prop[i]));
   fix.starters = echoed.length ? echoed : prop.map(String);   // reflect live lineup
@@ -1636,7 +1671,7 @@ async function applyLineup(idx) {
     const body = document.getElementById('lc-body-' + idx); if (body) body.innerHTML = luBodyRows(fix, 'current');
     const meta = document.getElementById('lc-meta-' + idx); if (meta) meta.outerHTML = luSummaryMeta(fix, idx);
     if (!ok) fix._applyErr = 'saved, but Sleeper returned a different lineup';
-    setMsg(ok ? 'var(--c-green)' : 'var(--c-amber)', ok ? '✓ lineup set' : '⚠ saved but Sleeper returned a different lineup');
+    setMsg(ok ? 'var(--c-green)' : 'var(--c-amber)', (ok ? '✓ lineup set' : '⚠ saved but Sleeper returned a different lineup') + esc(luIrNote(fix)));
     return ok;
   } catch (e) {
     fix._applyErr = e.message || 'failed';
@@ -1681,6 +1716,9 @@ async function applyAll() {
   });
   const label = src === 'ranks' ? 'ranking sheet' : 'projections';
   if (!targets.length) { setS('var(--c-green)', `All lineups already optimal by ${label}`); return; }
+  const irList = targets.map(({ fix }) => ({ fix, lineup: luProposal(fix, src) }));
+  setS('var(--brown-light)', 'Checking IR…');
+  if (!await luIrPrepare(irList)) { setS('var(--c-amber)', 'Cancelled: nothing was changed'); return; }
   let done = 0;
   const failed = [];
   for (const { fix, idx } of targets) {
@@ -1689,6 +1727,7 @@ async function applyAll() {
     const ok = await applyLineup(idx);
     if (ok) done++; else failed.push({ fix, idx });
   }
+  luIrDone(irList);
   setS(failed.length ? 'var(--c-amber)' : 'var(--c-green)', `Applied ${done} lineup${done !== 1 ? 's' : ''} by ${label}${failed.length ? `, ${failed.length} failed:` : ''}`);
   // Name every league that failed, with Sleeper's reason, each a link to its card —
   // otherwise "3 failed" means scrolling 70 cards for the amber ones.
@@ -2085,6 +2124,9 @@ async function lswApplyAll() {
     lswDraw();
     return;
   }
+  // Who ends up starting is all the IR check needs, so slot moves don't matter here.
+  const irList = targets.map(t => ({ fix: t.fix, lineup: t.fix.starters.map(p => String(p) === String(LSW.pid) ? LSW.picks[t.leagueId] : p) }));
+  if (!await luIrPrepare(irList)) { LSW.msg = 'Cancelled: nothing was changed'; LSW.msgColor = 'var(--c-amber)'; lswDraw(); return; }
   let done = 0, fail = 0;
   for (const t of targets) {
     LSW.msg = `Applying ${done + fail + 1}/${targets.length}…`;
@@ -2092,7 +2134,8 @@ async function lswApplyAll() {
     lswDraw();
     if (await lswApplyOne(t.idx, t.slotIdx)) done++; else fail++;
   }
-  LSW.msg = `Applied ${done} lineup${done === 1 ? '' : 's'}${fail ? `, ${fail} failed` : ''}`;
+  luIrDone(irList);
+  LSW.msg = `Applied ${done} lineup${done === 1 ? '' : 's'}${fail ? `, ${fail} failed` : ''}${irList.map(x => luIrNote(x.fix)).join('')}`;
   LSW.msgColor = fail ? 'var(--c-amber)' : 'var(--c-green)';
   lswDraw();
   luRefreshCardsInPlace();
@@ -2104,7 +2147,7 @@ async function lswApplySingle(idx, slotIdx) {
   lswDraw();
   const ok = await lswApplyOne(idx, slotIdx);
   if (!LSW.msg.startsWith('✗')) {
-    LSW.msg = ok ? '✓ lineup set' : '⚠ saved but Sleeper returned a different lineup';
+    LSW.msg = (ok ? '✓ lineup set' : '⚠ saved but Sleeper returned a different lineup') + luIrNote(LU.lineups[idx]);
     LSW.msgColor = ok ? 'var(--c-green)' : 'var(--c-amber)';
   }
   lswDraw();
@@ -2392,6 +2435,8 @@ async function lswBenchApplyOne(idx) {
 async function lswBenchApplyAll() {
   const targets = lswBenchTargets().filter(lswBenchPending);
   if (!targets.length) return;
+  const irList = targets.map(t => ({ fix: t.fix, lineup: [...t.fix.starters.filter(p => String(p) !== String(LSW.bPicks[t.leagueId])), LSW.pid] }));
+  if (!await luIrPrepare(irList)) { LSW.bMsg = 'Cancelled: nothing was changed'; LSW.bMsgColor = 'var(--c-amber)'; lswDraw(); return; }
   let done = 0, fail = 0;
   for (const t of targets) {
     LSW.bMsg = `Applying ${done + fail + 1}/${targets.length}…`;
@@ -2399,7 +2444,8 @@ async function lswBenchApplyAll() {
     lswDraw();
     if (await lswBenchApplyOne(t.idx)) done++; else fail++;
   }
-  LSW.bMsg = `Started him in ${done} lineup${done === 1 ? '' : 's'}${fail ? `, ${fail} failed` : ''}`;
+  luIrDone(irList);
+  LSW.bMsg = `Started him in ${done} lineup${done === 1 ? '' : 's'}${fail ? `, ${fail} failed` : ''}${irList.map(x => luIrNote(x.fix)).join('')}`;
   LSW.bMsgColor = fail ? 'var(--c-amber)' : 'var(--c-green)';
   lswDraw();
   luRefreshCardsInPlace();
@@ -2411,7 +2457,7 @@ async function lswBenchApplySingle(idx) {
   lswDraw();
   const ok = await lswBenchApplyOne(idx);
   if (!LSW.bMsg.startsWith('✗')) {
-    LSW.bMsg = ok ? '✓ lineup set' : '⚠ saved but Sleeper returned a different lineup';
+    LSW.bMsg = (ok ? '✓ lineup set' : '⚠ saved but Sleeper returned a different lineup') + luIrNote(LU.lineups[idx]);
     LSW.bMsgColor = ok ? 'var(--c-green)' : 'var(--c-amber)';
   }
   lswDraw();
@@ -3153,6 +3199,7 @@ async function luEnsureLineupData(force = false) {
         starters, rosterPositions,
         players: mine.players || [],
         excluded: new Set([...(mine.reserve || []), ...(mine.taxi || [])].map(String)),  // IR + taxi — never auto-start
+        _roster: { players: mine.players || [], reserve: mine.reserve || [], taxi: mine.taxi || [] },   // for the IR check
         scoringSettings: detail?.scoring_settings || {},
         rostered: Object.keys(owned).length >= (rosters || []).length * 8 / copies ? rostered : null,
         _redraft: rsLeagueCategory(lg.league_id) === 'redraft',

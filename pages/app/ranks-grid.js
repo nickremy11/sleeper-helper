@@ -118,7 +118,7 @@ async function rgApply() {
   try {
     const ok = await luPutStarters(fix, prop);
     RG.msg = { leagueId: fix.leagueId, color: ok ? 'var(--c-green)' : 'var(--c-amber)',
-               text: ok ? '✓ lineup set' : '⚠ saved but Sleeper returned a different lineup' };
+               text: (ok ? '✓ lineup set' : '⚠ saved but Sleeper returned a different lineup') + luIrNote(fix) };
     // Back to the live lineup, so the green you now see is what Sleeper has.
     RG.mode = 'current';
   } catch (e) {
@@ -472,8 +472,8 @@ async function rgSwapDo(slotIdx, inPid) {
     rgCloseSwap();
     RG.mode = 'current';
     RG.msg = { leagueId: fix.leagueId, color: ok ? 'var(--c-green)' : 'var(--c-amber)',
-               text: ok ? `✓ ${luPlayerName(inPid)} is now starting at ${fix.rosterPositions[plan.moves[plan.moves.length - 1][0]]}`
-                        : '⚠ saved but Sleeper returned a different lineup' };
+               text: (ok ? `✓ ${luPlayerName(inPid)} is now starting at ${fix.rosterPositions[plan.moves[plan.moves.length - 1][0]]}`
+                        : '⚠ saved but Sleeper returned a different lineup') + luIrNote(fix) };
     if (S.tab === 'ranksgrid') rgDraw();
   } catch (e) {
     say('var(--c-red)', '✗ ' + esc(e.message || 'failed'));
