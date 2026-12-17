@@ -10,7 +10,7 @@ const src = ['shared-core.js', 'shared-utils.js', 'league-engine.js', 'app/leagu
 const ctx = { console, URLSearchParams, location: { hostname: 'helper.ffhistorian.com' }, window: { addEventListener() {} },
   S: { leagueDetails: {}, leagues: [] }, LS: { brackets: {} }, rsLeagueCategory: () => 'dynasty' };
 vm.createContext(ctx);
-const E = vm.runInContext(`${src}\n;({ lsProjPick, lsClinched, lsClinchLevel, lsFetchBrackets, lsTradeDeadline, lsDeadlineCell, LS_SORT_KEYS })`, ctx);
+const E = vm.runInContext(`${src}\n;({ lsProjPick, lsClinched, lsClinchLevel, lsFetchBrackets, lsTradeDeadline, lsDeadlineCell, lsTradesClosed, LS_SORT_KEYS })`, ctx);
 
 // 8 teams, 4 make it. Max PF is lowest for playoff team 4, so it used to push everyone below it down a slot.
 const stats = (wins, maxPf) => Object.fromEntries(wins.map((w, i) => [i + 1, { wins: w, fpts: 1000 - i, maxPf: maxPf[i] }]));
@@ -83,6 +83,11 @@ test('trade deadline: every platform, passed / upcoming / none / off / unknown',
   is(sl({ trade_deadline: 99 }), { kind: 'none' });
   is(sl({ trade_deadline: 12, disable_trades: 1 }), { kind: 'off' });
   assert.strictEqual(sl({}), null);
+
+  // Closed = passed or trades off. Unread, none and a league renewed for next season stay open.
+  const closed = (settings, extra) => { ctx.S.leagueDetails.T = { settings, status: 'in_season', ...extra }; return E.lsTradesClosed({ league_id: 'T' }, null, now); };
+  assert.deepStrictEqual([{ trade_deadline: 9 }, { disable_trades: 1 }, { trade_deadline: 10 }, { trade_deadline: 99 }, {}].map(s => closed(s)), [true, true, false, false, false]);
+  assert.strictEqual(closed({ trade_deadline: 9 }, { season: '2027', status: 'pre_draft' }), false);
 
   const espn = ts => E.lsTradeDeadline({ league_id: 'E', source: 'espn' }, { _espn: { settings: { tradeSettings: ts } } }, now);
   is(espn({ deadlineDate: +new Date(2026, 10, 18, 12) }), { week: 11, passed: false, now: false });

@@ -959,7 +959,9 @@ function lsTradeDeadline(lg, d, now = new Date()) {
     const week = Number(set.trade_deadline);
     if (set.trade_deadline == null || !Number.isFinite(week)) return null;
     if (week >= 99) return { kind: 'none' };
-    const cur = st.season_type === 'regular' ? Number(st.leg ?? st.week) || 0 : st.season_type === 'post' ? 99 : 0;
+    // Next season's league, already renewed while this season plays, hasn't reached its deadline.
+    const ahead = det.season && st.season && Number(det.season) > Number(st.season);
+    const cur = ahead ? 0 : st.season_type === 'regular' ? Number(st.leg ?? st.week) || 0 : st.season_type === 'post' ? 99 : 0;
     return { kind: 'on', week, date: null, passed: det.status === 'complete' || cur > week, now: cur === week };
   }
   if (src === 'espn') {
@@ -980,6 +982,17 @@ function lsTradeDeadline(lg, d, now = new Date()) {
   if (!date || isNaN(date)) return null;
   const week = lsNflWeekOf(date), passed = now > date;
   return { kind: 'on', week, date, passed, now: !passed && date - now < 7 * 864e5 };
+}
+
+// No more trades this season: the deadline has passed, or the league has trades off.
+// Every Find a Trade view leaves these leagues out. An unreadable deadline stays in.
+function lsTradesClosed(lg, d, now) {
+  const t = lsTradeDeadline(lg, d, now);
+  return !!t && (t.kind === 'off' || !!t.passed);
+}
+// "3 leagues left out (trade deadline passed)" — '' for none.
+function lsClosedNote(n) {
+  return n ? `${n} league${n === 1 ? '' : 's'} left out (trade deadline passed or trades off)` : '';
 }
 
 function lsDeadlineCell(t) {

@@ -14,7 +14,7 @@ function renderTradePartners() {
     ${viewBarHtml('findtrade', 'partners')}
     <div class="section-head"><h2>Trade Partners</h2><div class="section-head-line"></div></div>
     <div style="font-family:var(--font-body),serif;font-style:italic;color:var(--brown-light);font-size:0.95rem;margin-bottom:12px;">
-      Pick a manager to see every league you share with them, then who owns a given player on each side.</div>
+      Pick a manager to see every league you share with them that still allows trades, then who owns a given player on each side.</div>
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px;">
       ${user1Field}
       <span style="color:var(--brown-mid);font-family:var(--font-display),serif;font-size:0.7rem;">vs</span>
@@ -34,7 +34,8 @@ function renderTradePartners() {
 // /users read per league, shared with every other caller via leagueUsers().
 async function tpLoadManagers() {
   if (TP.managers) return TP.managers;
-  const lgs = S.leagues.filter(l => !l.source || l.source === 'sleeper')   // Sleeper users only;
+  await getNflState();   // the deadline check needs the week
+  const lgs = S.leagues.filter(l => (!l.source || l.source === 'sleeper') && !lsTradesClosed(l));   // Sleeper users only
   const lists = await Promise.all(lgs.map(l => leagueUsers(l.league_id)));
   const byId = {};
   lists.forEach(users => (users || []).forEach(u => {
@@ -53,9 +54,9 @@ async function tpFillManagers() {
     const list = await tpLoadManagers();
     const dl = document.getElementById('tp-managers');
     if (!dl) return;
-    dl.innerHTML = list.map(m => `<option value="${esc(m.name)}" label="${m.n} shared league${m.n === 1 ? '' : 's'}"></option>`).join('');
+    dl.innerHTML = list.map(m => `<option value="${esc(m.name)}" label="${m.n} open league${m.n === 1 ? '' : 's'}"></option>`).join('');
     const s2 = document.getElementById('tp-mgr-status');
-    if (s2) s2.textContent = list.length ? `${list.length} managers you share leagues with` : '';
+    if (s2) s2.textContent = list.length ? `${list.length} managers in leagues still open to trades` : '';
   } catch { if (st) st.textContent = ''; }
 }
 
@@ -87,7 +88,9 @@ async function doTradePartners() {
     TP.user2Leagues = lgs2 || [];
 
     const set2 = new Set((lgs2 || []).map(l => l.league_id));
-    const common = (lgs1 || []).filter(l => set2.has(l.league_id));
+    const shared = (lgs1 || []).filter(l => set2.has(l.league_id));
+    const common = shared.filter(l => !lsTradesClosed(l));
+    const closedNote = lsClosedNote(shared.length - common.length);
 
     const allMap = {};
     [...TP.user1Leagues, ...TP.user2Leagues].forEach(l => { allMap[l.league_id] = l; });
@@ -111,7 +114,7 @@ async function doTradePartners() {
               href="/trade-analyzer?league=${encodeURIComponent(l.league_id)}${theirRid[l.league_id] != null ? '&b=' + theirRid[l.league_id] : ''}">Trade ⇄</a>
           </span>
         </div>`).join('')}</div>`
-      : '<div class="empty-state" style="padding:12px;"><p>No leagues in common</p></div>';
+      : `<div class="empty-state" style="padding:12px;"><p>${closedNote ? 'No shared league is still open to trades' : 'No leagues in common'}</p></div>`;
 
     TP.u1Label = usr1.display_name || u1;
     TP.u2Label = usr2.display_name || typed;
@@ -119,7 +122,7 @@ async function doTradePartners() {
       <div class="section-head" style="margin-bottom:12px;">
         <h2>Common Leagues (${common.length})</h2><div class="section-head-line"></div>
       </div>
-      <div style="margin-bottom:24px;">${commonHtml}</div>
+      <div style="margin-bottom:24px;">${commonHtml}${closedNote ? `<div class="card-meta" style="margin-top:8px;">${closedNote}</div>` : ''}</div>
       <div class="section-head" style="margin-bottom:12px;">
         <h2>Player Search</h2><div class="section-head-line"></div>
       </div>
@@ -168,7 +171,7 @@ async function tpSelectPlayer(pid) {
       if (r2?.players?.includes(pid)) u2Has.push({ name: rd.lg.name, id: rd.lg.league_id });
     }
     if (!u1Has.length && !u2Has.length) {
-      r.innerHTML = '<div class="empty-state"><p>Neither user has that player in shared leagues</p></div>'; return;
+      r.innerHTML = '<div class="empty-state"><p>Neither user has that player in the leagues above</p></div>'; return;
     }
 
     const colStyle = 'min-width:0;';

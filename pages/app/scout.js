@@ -485,7 +485,7 @@ async function scoutRun() {
     // Playoff odds — run the shared sim if any league still lacks a per-roster
     // odds map (lsDrawTable is a no-op while this tab is active). ESPN leagues
     // are simulated by the same code path off their real ESPN schedule.
-    const needsOdds = S.leagues.some(lg =>
+    const needsOdds = S.leagues.some(lg => !lsTradesClosed(lg, LS.leagueData[lg.league_id]) &&
       LS.leagueData[lg.league_id] && !LS.leagueData[lg.league_id].allPlayoffOdds
     );
     if (needsOdds) {
@@ -535,12 +535,14 @@ async function scoutRun() {
 
     const results = [];
     const ranksCache = {};   // mode + source + scoring_settings → pos-rank map (many leagues share a config)
-    let noOddsCount = 0, unreadCount = 0, otherFormatCount = 0;
+    let noOddsCount = 0, unreadCount = 0, otherFormatCount = 0, closedCount = 0, searched = 0;
     const rdCfg = SC.settings.redraft[SC.pos];   // redraft surplus config for the chosen position
     for (const lg of S.leagues) {
       const d = LS.leagueData[lg.league_id];
       if (!d || !d.rosterPlayers) { unreadCount++; continue; }
       if (rsLeagueCategory(lg.league_id) !== SC.format) { otherFormatCount++; continue; }
+      if (lsTradesClosed(lg, d)) { closedCount++; continue; }   // nothing found here could be traded for
+      searched++;
 
       // Contender/rebuilder only gates DYNASTY. In redraft every team is playing for
       // this year, so the tags carry no signal about who'd move a surplus — odds are
@@ -627,7 +629,9 @@ async function scoutRun() {
     }));
 
     SC.results = results;
+    SC.allClosed = closedCount > 0 && !searched;
     SC.skipNote = [
+      lsClosedNote(closedCount),
       otherFormatCount ? `${otherFormatCount} ${SC.format === 'dynasty' ? 'redraft' : 'dynasty'} league${otherFormatCount !== 1 ? 's' : ''} not searched (switch format above)` : '',
       noOddsCount ? `${noOddsCount} league${noOddsCount !== 1 ? 's' : ''} skipped (no playoff odds yet — mark it contending in your profile or wait for projections)` : '',
       unreadCount ? `${unreadCount} league${unreadCount !== 1 ? 's' : ''} skipped (couldn’t read your team — check credentials for ESPN leagues)` : '',
@@ -670,7 +674,7 @@ function scoutDrawResults() {
     ? `<div style="font-family:var(--font-body),serif;color:var(--brown-light);font-style:italic;font-size:0.8rem;margin-bottom:10px;">${esc(SC.skipNote)}</div>`
     : '';
   if (!SC.results.length) {
-    el.innerHTML = skip + '<div class="empty-state"><p>No leagues matched — try loosening the filters or adjusting the thresholds in Settings.</p></div>';
+    el.innerHTML = skip + `<div class="empty-state"><p>${SC.allClosed ? 'None of these leagues is still open to trades.' : 'No leagues matched — try loosening the filters or adjusting the thresholds in Settings.'}</p></div>`;
     return;
   }
 

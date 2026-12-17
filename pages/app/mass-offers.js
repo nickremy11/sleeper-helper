@@ -37,17 +37,15 @@ function moMyRoster(d) {
   return (d?.rosters || []).find(r => r.owner_id === S.userId || (r.co_owners || []).includes(S.userId)) || null;
 }
 
-// Why a league can't take trade offers right now, or null.
+// Past its trade deadline (or trades off): left out of every list here, only counted.
+function moClosed(d) { return !!d?.league && lsTradesClosed(d.league); }
+
+// Why a league that is listed can't take trade offers right now, or null.
 function moTradeBlock(d) {
   const lg = d?.league;
   if (!d?.rosters || !lg) return 'couldn’t load this league';
   if (lg.settings?.type === 3) return 'guillotine league';
   if (lg.status === 'complete') return 'season is over';
-  if (lg.settings?.disable_trades) return 'trades are disabled';
-  const dl = lg.settings?.trade_deadline, st = S.nflState;
-  if (dl != null && dl < 99 && st?.season_type === 'regular' && String(lg.season) === String(st.season) && (st.leg ?? st.week) > dl) {
-    return `past the week ${dl} trade deadline`;
-  }
   return null;
 }
 
@@ -199,24 +197,28 @@ async function moLoadOdds() {
 
 // ── League lists ──
 function moSellLeagues() {
-  return moLeagues().map(lg => {
+  const rows = []; let closed = 0;
+  for (const lg of moLeagues()) {
     const d = MO.data[lg.league_id], me = moMyRoster(d);
-    if (!me || !(me.players || []).includes(MO.pid)) return null;
-    return { lgId: lg.league_id, name: lg.name, teams: d.rosters.length, block: moTradeBlock(d) };
-  }).filter(Boolean);
+    if (!me || !(me.players || []).includes(MO.pid)) continue;
+    if (moClosed(d)) { closed++; continue; }
+    rows.push({ lgId: lg.league_id, name: lg.name, teams: d.rosters.length, block: moTradeBlock(d) });
+  }
+  return { rows, closed };
 }
 function moBuyLeagues() {
-  const rows = []; let mine = 0, fa = 0;
+  const rows = []; let mine = 0, fa = 0, closed = 0;
   for (const lg of moLeagues()) {
     const d = MO.data[lg.league_id], me = moMyRoster(d);
     if (!me) continue;
     if ((me.players || []).includes(MO.pid)) { mine++; continue; }
     const owner = d.rosters.find(r => (r.players || []).includes(MO.pid));
     if (!owner) { fa++; continue; }
+    if (moClosed(d)) { closed++; continue; }
     rows.push({ lgId: lg.league_id, name: lg.name, ownerRid: owner.roster_id,
                 block: owner.owner_id ? moTradeBlock(d) : 'his team has no manager' });
   }
-  return { rows, mine, fa };
+  return { rows, mine, fa, closed };
 }
 
 // Both teams must send something — a one-sided offer is never what a mass offer means.
@@ -336,7 +338,7 @@ function moPickPlayer(pid) {
   MO.pid = pid; MO.lgId = null; moReset();
   moLoadRosters().then(() => {
     if (MO.pid !== pid || MO.mode !== 'sell') return;
-    const open = moSellLeagues().filter(x => !x.block);
+    const open = moSellLeagues().rows.filter(x => !x.block);
     if (open.length === 1) MO.lgId = open[0].lgId;   // only one place to shop him — skip a click
   }).catch(e => { MO.err = e.message; }).finally(moDraw);
   moDraw();
@@ -394,7 +396,7 @@ async function moSearch() {
   if (MO.rostersAt) {
     for (const lg of moLeagues()) {
       const d = MO.data[lg.league_id], me = moMyRoster(d);
-      if (!me) continue;
+      if (!me || moClosed(d)) continue;
       for (const ro of d.rosters) for (const pid of (ro.players || [])) {
         const c = counts[pid] = counts[pid] || { mine: 0, others: 0 };
         ro === me ? c.mine++ : c.others++;
@@ -409,7 +411,7 @@ async function moSearch() {
       return as - bs || (a[1].search_rank ?? 1e9) - (b[1].search_rank ?? 1e9);
     }).slice(0, 12);
   if (!matches.length) {
-    dd.innerHTML = `<div class="player-dropdown-item" style="cursor:default;font-style:italic;">${sell && MO.rostersAt ? 'Not on any of your rosters' : 'No players found'}</div>`;
+    dd.innerHTML = `<div class="player-dropdown-item" style="cursor:default;font-style:italic;">${sell && MO.rostersAt ? 'Not on any of your rosters in a league still open to trades' : 'No players found'}</div>`;
     dd.style.display = 'block';
     return;
   }
@@ -554,23 +556,26 @@ function moDraw() {
       html += loading('Checking rosters in every league…');
     } else if (sell) {
       // 2 · league
-      const lgs = moSellLeagues();
+      const { rows: lgs, closed } = moSellLeagues();
+      const note = lsClosedNote(closed);
       html += step(2, 'League to shop him in', lgs.length
         ? `<div class="mo-list">${lgs.map(x => x.block
             ? `<div class="mo-lg blocked"><span class="mo-lg-name">${esc(x.name)}</span><span class="mo-meta">${esc(x.block)}</span></div>`
             : `<button class="mo-lg${MO.lgId === x.lgId ? ' active' : ''}" onclick="moSetLeague('${esc(x.lgId)}')" ${busy ? 'disabled' : ''}>
-                 <span class="mo-lg-name">${esc(x.name)}</span><span class="mo-meta">${x.teams} teams</span></button>`).join('')}</div>`
-        : `<div class="mo-note">You don’t have ${esc(pname)} on a roster in any of your Sleeper leagues.</div>`);
+                 <span class="mo-lg-name">${esc(x.name)}</span><span class="mo-meta">${x.teams} teams</span></button>`).join('')}</div>${note ? `<div class="mo-meta" style="margin-top:6px;">${note}</div>` : ''}`
+        : `<div class="mo-note">${closed
+            ? `No league where you have ${esc(pname)} is still open to trades — ${note}.`
+            : `You don’t have ${esc(pname)} on a roster in any of your Sleeper leagues.`}</div>`);
     } else {
       // 2 · leagues he's in
-      const { rows, mine, fa } = moBuyLeagues();
+      const { rows, mine, fa, closed } = moBuyLeagues();
       const open = rows.filter(r => !r.block).length;
-      const extra = [mine ? `already yours in ${mine}` : '', fa ? `free agent in ${fa}` : ''].filter(Boolean).join(' · ');
+      const extra = [mine ? `already yours in ${mine}` : '', fa ? `free agent in ${fa}` : '', lsClosedNote(closed)].filter(Boolean).join(' · ');
       html += step(2, 'Leagues where another manager has him', rows.length
         ? `<div class="mo-meta" style="margin-bottom:6px;">${open} league${open === 1 ? '' : 's'} open to offers${extra ? ' · ' + extra : ''}</div>
            <div class="mo-list">${rows.map(r => `<div class="mo-lg${r.block ? ' blocked' : ''}" style="cursor:default;">
              <span class="mo-lg-name">${esc(r.name)}</span>${r.block ? `<span class="mo-meta">${esc(r.block)}</span>` : ''}</div>`).join('')}</div>`
-        : `<div class="mo-note">No other manager has ${esc(pname)} in your Sleeper leagues${extra ? ' (' + extra + ')' : ''}.</div>`);
+        : `<div class="mo-note">No other manager has ${esc(pname)} in your Sleeper leagues${closed ? ' still open to trades' : ''}${extra ? ' (' + extra + ')' : ''}.</div>`);
     }
 
     // 3 · the pick
