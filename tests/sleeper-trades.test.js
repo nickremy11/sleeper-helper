@@ -9,7 +9,7 @@ const src = ['shared-core.js', 'shared-utils.js'].map(f => fs.readFileSync(path.
 let reply, sent;
 const fetchMock = async (url, init) => { sent = JSON.parse(init.body); return { ok: true, json: async () => reply }; };
 const T = new Function('window', 'document', 'location', 'localStorage', 'fetch',
-  src + '\nreturn { sleeperProposeTradeBody, sleeperProposeTrade, sleeperOpenTrade };')(
+  src + '\nreturn { sleeperProposeTradeBody, sleeperProposeTrade, sleeperOpenTrade, sleeperOpenTrades, espnOpenTrades, tradeOffersWith, tradeFaab, tradeAssetsFromSleeperTx };')(
   { addEventListener() {} }, { addEventListener() {}, querySelector: () => null, documentElement: {} }, { hostname: 'x', search: '' },
   { getItem: () => null, setItem() {} }, fetchMock);
 
@@ -43,4 +43,33 @@ test('only a live proposed offer counts as open', async () => {
   assert.equal(await open({ transaction_id: '6', status: 'proposed' }), null);
   reply = { data: {} };
   await assert.rejects(T.sleeperOpenTrade({ apiBase: '', leagueId: '1', rosterId: 2, txId: '5' }), /no trades/);
+});
+
+test('open offers with a team: sent vs received, newest first, other teams and dead ones left out', () => {
+  const tx = (id, o) => ({ transaction_id: id, status: 'proposed', roster_ids: [1, 2], created: Number(id), creator: 'me', ...o });
+  const got = T.tradeOffersWith([
+    tx('1', {}), tx('2', { creator: 'them' }), tx('3', { roster_ids: [1, 5] }), tx('4', { status: 'complete' }),
+    tx('5', { settings: { expires_at: 1 } }), tx('6', { roster_ids: [2, 5] }),
+    tx('7', { creator: undefined, from_roster: 2 }), tx('8', { creator: undefined, from_roster: 1 }),
+  ], { myRid: 1, myUserId: 'me', withRids: [1, 2] });
+  assert.deepEqual(got.map(o => [o.tx.transaction_id, o.mine]), [['8', true], ['7', false], ['2', false], ['1', true]]);
+  assert.deepEqual(T.tradeOffersWith(null, { myRid: 1, withRids: [2] }), []);
+});
+
+test('FAAB reads from both of Sleeper\'s spellings', () => {
+  assert.deepEqual(T.tradeFaab({ waiver_budget: ['1,2,30', { sender: 2, receiver: 1, amount: 5 }] }),
+    [{ from: 1, to: 2, amount: '30' }, { from: 2, to: 1, amount: 5 }]);
+});
+
+test('ESPN: only unanswered, unexpired proposals, once each; cuts are not trade pieces', () => {
+  const later = Date.now() + 36e5;
+  const p = (id, o) => ({ id, type: 'TRADE_PROPOSAL', status: 'PENDING', teamId: 4, proposedDate: 1000, expirationDate: later,
+    items: [{ type: 'TRADE', playerId: 10, fromTeamId: 4, toTeamId: 7 }, { type: 'TRADE', playerId: 11, fromTeamId: 7, toTeamId: 4 },
+            { type: 'DROP', playerId: 12, fromTeamId: 7, toTeamId: 0 }], ...o });
+  const got = T.espnOpenTrades({ transactions: [p('a'), p('a'), p('b', { status: 'CANCELED' }), p('c', { expirationDate: 5000 }), p('d'),
+    { id: 'x', type: 'TRADE_DECLINE', status: 'EXECUTED', relatedTransactionId: 'd' }] });
+  assert.deepEqual(got.map(t => t.transaction_id), ['a']);
+  assert.deepEqual(got[0].roster_ids, [4, 7]);
+  assert.deepEqual(T.tradeAssetsFromSleeperTx(got[0]), [{ kind: 'player', pid: '10', from: 4, to: 7 }, { kind: 'player', pid: '11', from: 7, to: 4 }]);
+  assert.deepEqual(T.espnOpenTrades({}), []);
 });

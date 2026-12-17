@@ -318,6 +318,18 @@ async function resource(env, ctx, res, arg, me) {
     return yahooMatchups({ idx, scoreboard: sb.league?.scoreboard, rosterTeams: rTeams, rosterPositions: rp });
   }
 
+  if (res === 'pending_trades') {
+    // The caller's own offers: cached per user, never in the league's shared entries.
+    if (ctx.mine == null) throw new YahooError('Couldn’t find your team in this league', 404);
+    const [tx, dr] = await Promise.all([
+      cached(env, ctx.userId, `yh:pending:${ctx.lkey}:${ctx.userId}`, `/league/${ctx.lkey}/transactions;team_key=${ctx.lkey}.t.${ctx.mine};type=pending_trade`, 60),
+      cached(env, ctx.userId, kv(ctx, 'draft'), `/league/${ctx.lkey}/draftresults`, past(ctx) ? TTL.draftPast : TTL.draft).catch(() => null),
+    ]);
+    const draft = yahooDraft({ season: ctx.season, lid: ctx.lid, league: L, draftResults: dr?.league?.draft_results?.draft_result });
+    return yahooTrades({ idx, transactions: tx.league?.transactions?.transaction, season: ctx.season,
+                         slotToRoster: draft.slot_to_roster_id, pending: true });
+  }
+
   if (res === 'traded_picks') return [];   // Yahoo has no future draft picks to trade
 
   if (res === 'drafts') {

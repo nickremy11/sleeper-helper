@@ -581,9 +581,11 @@ async function sleeperProposeTrade({ apiBase, leagueId, assets, token, expiresAt
   return tx;
 }
 
-// One of my offers by transaction id, or null when it is no longer open (accepted,
-// declined, withdrawn, expired). Throws when Sleeper can't be read.
-async function sleeperOpenTrade({ apiBase, leagueId, rosterId, txId, token }) {
+// Every offer of mine still open in one Sleeper league, sent or received. Throws when
+// Sleeper can't be read, so "none" always means none.
+const tradeOfferLive = tx => tx?.status === 'proposed'
+  && !(tx.settings?.expires_at && tx.settings.expires_at * 1000 <= Date.now());
+async function sleeperOpenTrades({ apiBase, leagueId, rosterId, token }) {
   if (!/^\d+$/.test(String(leagueId)) || !Number.isInteger(Number(rosterId))) throw new Error('Bad league or roster');
   const op = 'league_transactions_filtered';
   const data = await sleeperGql({ apiBase, op, token, query: `query ${op} {
@@ -592,11 +594,52 @@ async function sleeperOpenTrade({ apiBase, leagueId, rosterId, txId, token }) {
         }
       }` });
   if (!Array.isArray(data?.[op])) throw new Error('Sleeper returned no trades');
-  const tx = data[op].find(t => String(t.transaction_id) === String(txId));
-  if (tx?.status !== 'proposed') return null;
-  const exp = tx.settings?.expires_at;
-  return exp && exp * 1000 <= Date.now() ? null : tx;
+  return data[op].filter(tradeOfferLive);
 }
+
+// One of them by transaction id, or null when it is no longer open (accepted,
+// declined, withdrawn, expired).
+async function sleeperOpenTrade({ txId, ...league }) {
+  return (await sleeperOpenTrades(league)).find(t => String(t.transaction_id) === String(txId)) || null;
+}
+
+// ESPN's open offers (the mTransactions2 view) in Sleeper's transaction shape, with
+// ESPN team and player ids. A proposal someone has already answered can stay in the
+// list, so one that a later accept / decline names is dropped.
+function espnOpenTrades(res) {
+  const all = res?.transactions || [];
+  const answered = new Set(all.filter(t => t.type !== 'TRADE_PROPOSAL' && t.relatedTransactionId).map(t => t.relatedTransactionId));
+  const seen = new Set();
+  return all.filter(t => t.type === 'TRADE_PROPOSAL' && t.status === 'PENDING' && !answered.has(t.id)
+                      && !seen.has(t.id) && seen.add(t.id)).map(t => {
+    const adds = {}, drops = {};
+    for (const it of (t.items || [])) {
+      if (!(it.fromTeamId > 0) || !(it.toTeamId > 0)) continue;   // a cut made to fit the trade, not part of it
+      adds[it.playerId] = it.toTeamId; drops[it.playerId] = it.fromTeamId;
+    }
+    return { transaction_id: t.id, type: 'trade', status: 'proposed', from_roster: t.teamId,
+             roster_ids: [...new Set([t.teamId, ...Object.values(adds), ...Object.values(drops)])],
+             adds, drops, draft_picks: [], waiver_budget: [], created: t.proposedDate || null,
+             settings: { expires_at: t.expirationDate ? Math.floor(t.expirationDate / 1000) : null } };
+  }).filter(tradeOfferLive);
+}
+
+// The open offers between me and any of `withRids`, newest first: {tx, mine, rids}.
+// Sleeper says who sent one by user id; the other platforms by roster (from_roster).
+function tradeOffersWith(txs, { myRid, myUserId, withRids }) {
+  return (txs || []).filter(tradeOfferLive).map(tx => ({
+    tx,
+    mine: tx.from_roster != null ? Number(tx.from_roster) === Number(myRid) : String(tx.creator) === String(myUserId),
+    rids: [...new Set([...(tx.roster_ids || []), ...tradeAssetsFromSleeperTx(tx).flatMap(a => [a.from, a.to])].map(Number))],
+  })).filter(o => o.rids.includes(Number(myRid)) && withRids.some(r => Number(r) !== Number(myRid) && o.rids.includes(Number(r))))
+    .sort((a, b) => (b.tx.created || 0) - (a.tx.created || 0));
+}
+
+// FAAB in a trade: [{from, to, amount}], from either of Sleeper's two spellings.
+const tradeFaab = tx => (tx?.waiver_budget || []).map(w => {
+  const [from, to, amount] = typeof w === 'string' ? w.split(',') : [w.sender, w.receiver, w.amount];
+  return { from: Number(from), to: Number(to), amount };
+});
 
 // ── Trade DM ──
 // Proposing a trade does NOT message anyone — sleeper.com follows propose_trade

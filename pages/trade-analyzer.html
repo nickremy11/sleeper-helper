@@ -80,6 +80,17 @@
       background: var(--brown-dark); border: 1.5px solid var(--gold); border-radius: 3px;
       padding: 14px 16px; margin-bottom: 20px; font-family: var(--font-body), serif; color: var(--parchment);
     }
+    .ta-open { margin-bottom: 20px; }
+    .ta-open-row { padding: 8px 0; border-top: 1px solid var(--brown-mid); font-size: 0.9rem; }
+    .ta-open-row:first-of-type { border-top: none; padding-top: 0; }
+    .ta-open-row:last-child { padding-bottom: 0; }
+    .ta-open-dir { font-weight: 700; }
+    .ta-open-dir.in, .ta-open-tag.in { color: var(--c-green); }
+    .ta-open-dir.out, .ta-open-tag.out { color: var(--c-amber); }
+    .ta-open-when { font-size: 0.82rem; color: var(--brown-light); }
+    .ta-open-lbl { color: var(--brown-light); }
+    .ta-open-row a { color: var(--gold-light); white-space: nowrap; }
+    .ta-open-tag { font-size: 0.75rem; font-weight: 700; margin-top: 4px; }
     .ta-propose.ok  { border-color: var(--c-green); }
     .ta-propose.err { border-color: var(--c-red); }
     .ta-propose-title { font-family: var(--font-head), serif; font-weight: 700; font-size: 0.95rem; color: var(--cream); margin-bottom: 10px; }
@@ -323,7 +334,7 @@
 
   <script src="/shared-nav.js?v=20261204"></script>
   <script src="/shared-core.js?v=20261209"></script>
-  <script src="/shared-utils.js?v=20261216"></script>
+  <script src="/shared-utils.js?v=20261217"></script>
   <script src="/league-engine.js?v=20261216"></script>
   <script src="/shared-auth.js?v=20261212"></script>
   <script>
@@ -374,6 +385,11 @@
   // a counter; left = what's in it that the builder can't carry (FAAB, a kicker…).
   let _offer     = null;
   let _offerNote = '';
+
+  // My open offers in this league (Sleeper-shaped, any platform): null until read.
+  let _openTrades    = null;
+  let _openTradesErr = '';
+  let _myEspnId      = null;   // my ESPN team id; _myRosterId stays Sleeper-only
 
   const SIDE_LABELS = ['A', 'B', 'C'];
   const SIDE_COLORS = ['var(--c-green)', 'var(--c-blue)', 'var(--c-amber)'];
@@ -740,6 +756,7 @@
       formatFlags: buildFormatFlags(leagueRes || {}),
       numTeams, playoffTeams, hasIDP,
       allRosters, tradedPicks, players, byName, fcMap, fcPickMap, ridToSlot, numRounds,
+      allPlayers: playersRes || {},   // kickers included, to name what's in an open offer
       rp, scoringSettings,
       leagueUsers: usersRes || [],   // raw /users rows — the trade DM embeds them
     };
@@ -1271,6 +1288,113 @@
     el.innerHTML = cards.join('');
   }
 
+  // ── Open offers with the selected teams ─────────────────────────────────────
+  const myRid = () => _myRosterId ?? _myEspnId;
+
+  // Non-blocking; lands on a redraw. Re-run after sending an offer.
+  async function loadOpenTrades() {
+    const rid = myRid();
+    if (rid == null) return;
+    const other = /^(mfl|yh)_/.test(lgId);   // served by our worker in Sleeper's shape
+    if (!isEspn && !other && !SharedAuth.getUser?.()?.has_token) {
+      _openTradesErr = 'Add your Sleeper token in <a href="https://ffhistorian.com/profile/">your profile</a> to see open offers with these teams here.';
+      taRedraw(); return;
+    }
+    try {
+      if (isEspn) _openTrades = await loadEspnOpenTrades();
+      else if (other) {
+        const r = await fetch(`${API}/sleeper/league/${encodeURIComponent(lgId)}/pending_trades`, { credentials: 'include' });
+        const d = await r.json().catch(() => null);
+        if (!r.ok || !Array.isArray(d)) throw new Error(d?.error || `HTTP ${r.status}`);
+        _openTrades = d;
+      } else _openTrades = await sleeperOpenTrades({ apiBase: API, leagueId: lgId, rosterId: rid });
+      _openTradesErr = '';
+    } catch (e) {
+      _openTrades = null;
+      _openTradesErr = `Couldn’t check for open offers (${esc(e.message)}).`;
+    }
+    taRedraw();
+  }
+
+  // ESPN files an offer under the week it was made, so last week's are read too.
+  async function loadEspnOpenTrades() {
+    const st = await fetch(`${API}/sleeper/state/nfl`).then(r => r.json()).catch(() => null);
+    const wk = Math.max(1, st?.leg || st?.week || 1);
+    const filter = JSON.stringify({ transactions: { filterType: { value: ['TRADE_PROPOSAL', 'TRADE_ACCEPT', 'TRADE_DECLINE'] } } });
+    const weeks = await Promise.all([...new Set([wk, Math.max(1, wk - 1)])].map(async w => {
+      const r = await fetch(`${API}/espn/fantasy/${espnNumId}?view=mTransactions2&scoringPeriodId=${w}`,
+                            { credentials: 'include', headers: { 'X-Fantasy-Filter': filter } });
+      if (!r.ok) throw new Error(`ESPN ${r.status}`);
+      return (await r.json())?.transactions || [];
+    }));
+    return espnOpenTrades({ transactions: weeks.flat() });
+  }
+
+  const openOffersWith = rids => myRid() == null ? []
+    : tradeOffersWith(_openTrades, { myRid: myRid(), myUserId: _myUserId, withRids: rids });
+
+  function offerAssetName(a, tx) {
+    const team = _rawData.teams.find(t => t.rosterId === a.from);
+    if (a.kind === 'pick') {
+      const k = team?.pickList.find(pk => pk.season === String(a.season) && pk.round === a.round && pk.originalRosterId === a.orig);
+      if (k) return k.label + (k.viaName ? ` (via ${k.viaName})` : '');
+      return `${a.season} ${a.round}${['', 'st', 'nd', 'rd'][a.round] || 'th'}`;
+    }
+    if (isEspn) {
+      for (const t of Object.values(_rawData.espnTeamById || {})) for (const e of (t.roster?.entries || [])) {
+        const pl = e.playerPoolEntry?.playerPoolEntry?.player || e.playerPoolEntry?.player;
+        if (String(e.playerId ?? pl?.id) === a.pid) return pl?.fullName || 'a player';
+      }
+      return 'a player';
+    }
+    const p = tx._players?.[a.pid] || _rawData.allPlayers?.[a.pid];
+    return team?.playerList.find(x => String(x.pid) === a.pid)?.name
+      || p?.full_name || [p?.first_name, p?.last_name].filter(Boolean).join(' ') || `player ${a.pid}`;
+  }
+
+  const hoursAway = ms => { const h = Math.abs(ms) / 36e5; return h < 1 ? 'under an hour' : h < 48 ? `${Math.floor(h)}h` : `${Math.floor(h / 24)}d`; };
+
+  // Top of both views: every open offer between me and a selected team. The one this
+  // page is countering has its own note (offerNoteHtml).
+  function openTradesHtml() {
+    const me = myRid();
+    const others = _teamIds.filter(r => r !== me);
+    if (me == null || !_teamIds.includes(me) || !others.length) return '';
+    if (_openTradesErr) return `<div class="ta-btn-note" style="margin-bottom:16px;">${_openTradesErr}</div>`;
+    const countering = offerToReplace()?.tx.transaction_id;
+    const list = openOffersWith(others).filter(o => o.tx.transaction_id !== countering);
+    if (!list.length) return '';
+    const nameOf = rid => displayName(_rawData.teams.find(t => t.rosterId === rid) || { rosterId: rid });
+    const rows = list.map(({ tx, mine, rids }) => {
+      const assets = tradeAssetsFromSleeperTx(tx);
+      const side = key => [...assets.filter(a => a[key] === me).map(a => offerAssetName(a, tx)),
+                           ...tradeFaab(tx).filter(f => f[key] === me).map(f => `$${f.amount} FAAB`)].map(esc).join(', ') || 'nothing';
+      const third = rids.filter(r => r !== me);
+      const who = esc(mine || third.length === 1 ? third.map(nameOf).join(' & ')
+        : nameOf(tx.from_roster ?? _rawData.allRosters?.find(r => r.owner_id === tx.creator)?.roster_id ?? third[0]));
+      const exp = tx.settings?.expires_at;
+      const when = [tx.created ? `sent ${hoursAway(Date.now() - tx.created)} ago` : '', exp ? `expires in ${hoursAway(exp * 1000 - Date.now())}` : ''].filter(Boolean).join(' · ');
+      const isSleeper = /^\d+$/.test(lgId);
+      const href = isEspn || !assets.length ? '' : `/trade-analyzer?league=${encodeURIComponent(lgId)}&t=${encodeURIComponent(tradeAssetsToParam(assets))}`
+        + (isSleeper ? `&x=${encodeURIComponent(tx.transaction_id)}` : '');
+      return `<div class="ta-open-row">
+        <div><span class="ta-open-dir ${mine ? 'out' : 'in'}">${mine ? `▲ You sent ${who} an offer` : `▼ ${who} sent you an offer`}</span>
+          ${when ? `<span class="ta-open-when"> · ${when}</span>` : ''}</div>
+        <div><span class="ta-open-lbl">You get</span> ${side('to')} <span class="ta-open-lbl">· You give</span> ${side('from')}</div>
+        ${href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${!isSleeper ? 'Analyze this offer' : mine ? 'Analyze / change this offer' : 'Analyze / counter this offer'} ↗</a>` : ''}
+      </div>`;
+    }).join('');
+    return `<div class="ta-propose ta-open"><div class="ta-propose-title">${list.length === 1 ? 'Open offer' : `${list.length} open offers`} with ${esc(others.filter(r => list.some(o => o.rids.includes(r))).map(nameOf).join(' & '))}</div>${rows}</div>`;
+  }
+
+  // The same thing on a team's card, before it is picked.
+  function openTradeTag(rid) {
+    if (rid === myRid()) return '';
+    const l = openOffersWith([rid]), sent = l.filter(o => o.mine).length, got = l.length - sent;
+    return (sent ? `<div class="ta-open-tag out">▲ ${sent === 1 ? 'Open offer' : `${sent} open offers`} sent</div>` : '')
+         + (got ? `<div class="ta-open-tag in">▼ ${got === 1 ? 'Open offer' : `${got} open offers`} to you</div>` : '');
+  }
+
   // ── Team selection ──────────────────────────────────────────────────────────
 
   function renderTeamSelect() {
@@ -1289,6 +1413,7 @@
         <div class="ta-team-name">${esc(displayName(t))}</div>
         ${shOwnerSub(...shTeamNames(t)) ? `<div class="ta-team-owner">${esc(shOwnerSub(...shTeamNames(t)))}</div>` : ''}
         <div class="ta-team-record">${t.wins}-${t.losses} · #${ovrR} Overall${t.playoffOdds != null ? ' · ' + teamOddsHtml(t) : ''}</div>
+        ${openTradeTag(rid)}
       </div>`;
     }).join('');
 
@@ -1297,6 +1422,7 @@
 
     document.getElementById('content').innerHTML = `
       ${renderFlags()}
+      ${openTradesHtml()}
       <div class="ta-step-hdr">Select 2 or 3 teams for this trade</div>
       <div class="ta-team-grid">${cards}</div>
       <div class="ta-btn-row">
@@ -1465,6 +1591,7 @@
 
     document.getElementById('content').innerHTML = `
       ${renderFlags()}
+      ${openTradesHtml()}
       <div class="ta-btn-row" style="margin-bottom:20px;">
         <button class="ta-btn-secondary" onclick="backToTeamSelect()">← Change Teams</button>
         ${addTeamHtml}
@@ -1576,10 +1703,7 @@
       if (!tx) { _offerNote = 'This offer is no longer open in Sleeper, so anything you send from here is a new offer.'; return; }
       const rids = [...new Set([...(tx.roster_ids || []), ...tradeAssetsFromSleeperTx(tx).flatMap(a => [a.from, a.to])].map(Number))];
       const nameOf = rid => displayName(_rawData.teams.find(t => t.rosterId === Number(rid)) || { rosterId: rid });
-      const left = (tx.waiver_budget || []).map(w => {
-        const [from, to, amount] = typeof w === 'string' ? w.split(',') : [w.sender, w.receiver, w.amount];
-        return `$${amount} FAAB (${nameOf(from)} → ${nameOf(to)})`;
-      });
+      const left = tradeFaab(tx).map(f => `$${f.amount} FAAB (${nameOf(f.from)} → ${nameOf(f.to)})`);
       _offer = { tx, mine: String(tx.creator) === String(_myUserId), rids, left };
     } catch (e) {
       _offerNote = `Couldn’t read the original offer (${e.message}), so it can’t be countered from here. Reload to try again.`;
@@ -1798,6 +1922,7 @@
         dm = { ok: false, msg: e.message };
       }
       _propose = { stage: 'sent', assets, tx, dm, offer, oldClosed };
+      loadOpenTrades();
     } catch (e) {
       _propose = { stage: 'error', assets, offer, msg: e.message };
     }
@@ -2080,7 +2205,7 @@
           const swid = espnSettings?.swid;
           if (swid) {
             const myTeam = _rawData.teams.find(t => espnIsMyTeam(_rawData.espnTeamById?.[t.rosterId], swid));
-            if (myTeam) _teamIds.push(myTeam.rosterId);
+            if (myTeam) { _myEspnId = myTeam.rosterId; _teamIds.push(myTeam.rosterId); }
           }
         } catch {}
       } else if (!isEspn && user?.sleeper_username) {
@@ -2097,6 +2222,8 @@
           }
         } catch {}
       }
+
+      loadOpenTrades();   // non-blocking; lands on a redraw
 
       // A whole trade passed in (Trades tab "Analyze") — load it and run the analysis.
       if (presetTrade.length && !isEspn) {

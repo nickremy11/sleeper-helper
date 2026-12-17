@@ -11,7 +11,7 @@
 //                                   (public leagues work with no MFL account)
 //   DELETE /api/mfl/settings       disconnect (forgets the cookie and the leagues)
 //   GET    /api/mfl/leagues        this user's MFL leagues as Sleeper league objects
-//   GET    /api/mfl/league/mfl_{year}_{id}[/rosters|users|matchups/{w}|traded_picks|
+//   GET    /api/mfl/league/mfl_{year}_{id}[/rosters|users|matchups/{w}|traded_picks|pending_trades|
 //                                   drafts|winners_bracket|losers_bracket]
 //   GET    /api/mfl/draft/mfl_{year}_{id}[/picks|/traded_picks]
 //
@@ -30,7 +30,7 @@ import { getCors } from './http.js';
 import { getPlayerIdx, mflUserAgent, mflSeasonYear } from './player-ids.js';
 import {
   arr, mflLeague, mflUsers, mflRosters, mflMatchups, mflLineups, mflTradedPicks, mflDraft, mflDraftPicks,
-  mflWinnersBracket, mflHistoryIds, mflStartersToSlots, mainBracket, mflTrades, mflSeasonKeys, mflTradeDeadline,
+  mflWinnersBracket, mflHistoryIds, mflStartersToSlots, mainBracket, mflTrades, mflPendingTrades, mflSeasonKeys, mflTradeDeadline,
 } from './mfl-shape.js';
 
 const API_HOST = 'https://api.myfantasyleague.com';
@@ -226,6 +226,29 @@ async function resource(env, ctx, res, arg, me) {
       lg._mfl.trade_deadline_at = mflTradeDeadline(cal);
     }
     return lg;
+  }
+
+  if (res === 'pending_trades') {
+    // The caller's own offers: cached per user, never in the league's shared entries.
+    if (!ctx.member || !ctx.mine) throw new MflError('MFL shows open offers to league members only — connect your MFL account', 403);
+    const k = `mfl:pending:${ctx.year}:${ctx.lid}:${ctx.user.user_id}`;
+    let pending = await env.SLEEPER_KV.get(k, 'json').catch(() => null);
+    if (!pending) {
+      pending = await mflExportRaw(env, { host: ctx.host, year: ctx.year, type: 'pendingTrades', params: { L: ctx.lid }, cookie: ctx.cookie });
+      await env.SLEEPER_KV.put(k, JSON.stringify(pending), { expirationTtl: 60 });
+    }
+    if (!arr(pending?.pendingTrades?.pendingTrade).length) return [];
+    const dr = await cachedExport(env, ctx, 'draftResults', {}, TTL.draftResults).catch(() => null);
+    const draft = mflDraft({ year: ctx.year, lid: ctx.lid, draftResults: dr, nTeams: lg.total_rosters });
+    const shape = { pending, idx, year: ctx.year, slotToRoster: draft?.slot_to_roster_id || null,
+                    snake: draft?.type === 'snake', teams: draft?.settings?.teams || 0 };
+    let out = mflPendingTrades(shape);
+    if (out.trades.some(t => Object.values(t._players || {}).some(p => /^Player #/.test(p.full_name)))) {
+      const mplayers = await mflPlayerNames(env, ctx.year).catch(() => null);
+      if (mplayers) out = mflPendingTrades({ ...shape, mplayers });
+    }
+    if (out.unread) throw new MflError('MFL sent an open offer this page can’t read');
+    return out.trades;
   }
 
   if (res === 'users') return mflUsers({ lid: ctx.lid, league, mine: ctx.mine, me });

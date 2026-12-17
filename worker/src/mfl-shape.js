@@ -557,6 +557,32 @@ export function mflTrades({ idx, transactions, year, slotToRoster = null, mplaye
   return out.sort((x, y) => (x.status_updated || 0) - (y.status_updated || 0));
 }
 
+// MFL's pendingTrades export (offers this franchise has sent or been sent) in the same
+// shape, status 'proposed', from_roster = the franchise that made the offer. `unread`
+// counts rows that didn't parse, so the caller never mistakes them for "no offers".
+export function mflPendingTrades({ pending, ...shape }) {
+  const trades = [];
+  let unread = 0;
+  for (const t of arr(pending?.pendingTrades?.pendingTrade)) {
+    const gives = String(t.will_give_up || ''), gets = String(t.will_receive || '');
+    const a = rid(t.offeringteam), b = rid(t.offeredto);
+    // BB_ dollars are the one thing mflTrades leaves out.
+    const bb = (list, from, to) => csvIds(list).map(x => x.match(/^BB_([\d.]+)$/)).filter(Boolean)
+      .map(m => ({ sender: from, receiver: to, amount: Number(m[1]) }));
+    const waiver_budget = [...bb(gives, a, b), ...bb(gets, b, a)];
+    const [tx] = mflTrades({ ...shape, transactions: { transactions: { transaction: {
+      type: 'TRADE', franchise: t.offeringteam, franchise2: t.offeredto, timestamp: t.timestamp,
+      franchise1_gave_up: gives, franchise2_gave_up: gets } } } });
+    if (!a || !b || (!tx && !waiver_budget.length)) { unread++; continue; }
+    trades.push({
+      ...(tx || { type: 'trade', roster_ids: [a, b], adds: {}, drops: {}, draft_picks: [], leg: null, created: parseInt(t.timestamp, 10) * 1000 || null }),
+      transaction_id: `mfl_pending_${t.trade_id || trades.length}`, status: 'proposed', from_roster: a, waiver_budget,
+      settings: { expires_at: parseInt(t.expires, 10) || null },
+    });
+  }
+  return { trades, unread };
+}
+
 // Every season of a league, oldest first: {year: 'mfl_{year}_{id}'} from the
 // league export's history list (each year's own league id), plus this season.
 export function mflSeasonKeys(league, year, lid) {

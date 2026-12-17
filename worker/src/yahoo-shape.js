@@ -336,11 +336,13 @@ export function yahooUserLeagues(doc) {
 // source_team_key → destination_team_key; traded draft picks (Yahoo only trades
 // the current season's) carry original_team_key + round. A pick's `_slot` is the
 // original team's round-1 slot when the draft's slot map is known.
-export function yahooTrades({ idx, transactions, season, slotToRoster = null }) {
+// `pending` reads type=pending_trade instead: offers still waiting for an answer, with
+// from_roster = the team that made them.
+export function yahooTrades({ idx, transactions, season, slotToRoster = null, pending = false }) {
   const slotOf = Object.fromEntries(Object.entries(slotToRoster || {}).map(([s, r]) => [String(r), parseInt(s, 10)]));
   const out = [];
   for (const t of arr(transactions)) {
-    if (String(t.type) !== 'trade' || String(t.status) !== 'successful') continue;
+    if (String(t.type) !== (pending ? 'pending_trade' : 'trade') || String(t.status) !== (pending ? 'proposed' : 'successful')) continue;
     const adds = {}, drops = {}, draft_picks = [], players = {};
     const teams = new Set();
     for (const p of arr(t.players?.player)) {
@@ -360,9 +362,10 @@ export function yahooTrades({ idx, transactions, season, slotToRoster = null }) 
                          ...(slotOf[orig] ? { _slot: slotOf[orig] } : {}) });
     }
     if (teams.size < 2) continue;
-    const ts = parseInt(t.timestamp, 10) * 1000 || null;
+    const ts = parseInt(pending ? t.trade_proposed_time : t.timestamp, 10) * 1000 || null;
     out.push({
-      transaction_id: `yh_${t.transaction_key || t.transaction_id}`, type: 'trade', status: 'complete',
+      transaction_id: `yh_${t.transaction_key || t.transaction_id}`, type: 'trade', status: pending ? 'proposed' : 'complete',
+      ...(pending ? { from_roster: teamIdOf(t.trader_team_key) } : {}),
       roster_ids: [...teams], adds, drops, draft_picks, waiver_budget: [],
       status_updated: ts, created: ts, leg: null, ...(Object.keys(players).length ? { _players: players } : {}),
     });

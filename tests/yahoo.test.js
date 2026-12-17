@@ -193,3 +193,19 @@ test('record book: season chain via renew/renewed, trades read with the opener\'
     await assert.rejects(yahooForRecordBook({ ...env, YAHOO_CLIENT_ID: '' }, user, 'seasons', 'yh_1000'), /set up/);
   } finally { global.fetch = realFetch; }
 });
+
+test('pending trades: offers still waiting, with the team that made them', async () => {
+  const { yahooTrades } = await shape();
+  const tx = (status, type = 'pending_trade') => ({ transaction_key: '461.l.1.pt.1', type, status, trade_proposed_time: '1700000000',
+    trader_team_key: '461.l.1.t.4', tradee_team_key: '461.l.1.t.5',
+    players: { player: [{ player_id: '9', name: { full: 'A B' }, display_position: 'RB',
+      transaction_data: { source_team_key: '461.l.1.t.4', destination_team_key: '461.l.1.t.5' } }] } });
+  const all = [tx('proposed'), tx('accepted'), tx('successful', 'trade')];
+  const got = yahooTrades({ idx: { yahoo: { 9: '77' }, names: {} }, transactions: all, season: 2026, pending: true });
+  assert.equal(got.length, 1);
+  assert.equal(got[0].status, 'proposed');
+  assert.equal(got[0].from_roster, 4);
+  assert.equal(got[0].adds['77'], 5);
+  assert.equal(got[0].created, 1700000000000);
+  assert.deepEqual(yahooTrades({ idx: { yahoo: { 9: '77' }, names: {} }, transactions: all, season: 2026 }).map(t => t.status), ['complete']);
+});

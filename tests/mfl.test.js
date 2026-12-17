@@ -212,3 +212,20 @@ test('trade deadline: the calendar\'s TRADE event; none vs unreadable', async ()
   assert.strictEqual(mflTradeDeadline({ calendar: {} }), 0);
   assert.strictEqual(mflTradeDeadline(null), null);
 });
+
+test('pending trades: who offered, what moves, blind-bid dollars, and unreadable rows counted', async () => {
+  const { mflPendingTrades } = await shape();
+  const row = { trade_id: '77', offeringteam: '0003', offeredto: '0001', will_give_up: '14832,BB_12,', will_receive: 'FP_0001_2027_1,',
+                timestamp: '1700000000', expires: '1700600000' };
+  const idx = { mfl: { 14832: '4984' } };
+  const { trades: [t], unread } = mflPendingTrades({ pending: { pendingTrades: { pendingTrade: row } }, idx, year: 2026 });
+  assert.equal(unread, 0);
+  assert.equal(t.status, 'proposed');
+  assert.equal(t.from_roster, 3);
+  assert.equal(t.adds['4984'], 1);
+  assert.deepEqual(t.draft_picks, [{ season: '2027', round: 1, roster_id: 1, owner_id: 3, previous_owner_id: 1 }]);
+  assert.deepEqual(t.waiver_budget, [{ sender: 3, receiver: 1, amount: 12 }]);
+  assert.equal(t.settings.expires_at, 1700600000);
+  assert.deepEqual(mflPendingTrades({ pending: { pendingTrades: {} }, idx, year: 2026 }), { trades: [], unread: 0 });
+  assert.equal(mflPendingTrades({ pending: { pendingTrades: { pendingTrade: { foo: 1 } } }, idx, year: 2026 }).unread, 1);
+});
