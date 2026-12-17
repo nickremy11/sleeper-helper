@@ -30,7 +30,7 @@ const GUIDE = [
   ]},
   { title: 'Trades', note: 'Finding, weighing and sending trades.', items: [
     { name:'Open Trades',      tab:'trades',
-      desc:'Every pending trade offer across every league in one list, with real player names instead of ID numbers.' },
+      desc:'Every pending trade offer across every league in one list, with real player names instead of ID numbers. Open one in the Trade Analyzer to weigh it, change it and send a counter.' },
     { name:'Find a Trade · By position', tab:'scout', espn:true,
       desc:"Scout every league for trade openings — where you're contending and someone's rebuilding, or who's stacked at a position." },
     { name:'Find a Trade · By player',   tab:'offers', write:'Sends trades',

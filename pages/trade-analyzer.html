@@ -322,7 +322,7 @@
 
   <script src="/shared-nav.js?v=20261204"></script>
   <script src="/shared-core.js?v=20261209"></script>
-  <script src="/shared-utils.js?v=20261209b"></script>
+  <script src="/shared-utils.js?v=20261216"></script>
   <script src="/league-engine.js?v=20261215e"></script>
   <script src="/shared-auth.js?v=20261212"></script>
   <script>
@@ -345,6 +345,9 @@
   // shared-utils' tradeAssetsToParam.
   const presetTrade = tradeAssetsFromParam(_params.get('t') || '');
 
+  // &x= — that trade's Sleeper transaction id, so an open offer can be countered.
+  const presetTxId = /^\d+$/.test(_params.get('x') || '') ? _params.get('x') : null;
+
   const isPointsOnly = POINTS_ONLY_LEAGUES.has(lgId);
 
   // ── State ─────────────────────────────────────────────────────────────────────
@@ -365,6 +368,11 @@
   // `assets` is snapshotted when the confirm opens, so what sends is exactly what was shown.
   let _propose  = null;
   let _presetNote = '';     // assets from ?t= that couldn't be placed on this page
+  // The open Sleeper offer this page was opened on (&x=), or null:
+  // {tx, mine, rids, left}. mine = I sent it, so a replacement is a change rather than
+  // a counter; left = what's in it that the builder can't carry (FAAB, a kicker…).
+  let _offer     = null;
+  let _offerNote = '';
 
   const SIDE_LABELS = ['A', 'B', 'C'];
   const SIDE_COLORS = ['var(--c-green)', 'var(--c-blue)', 'var(--c-amber)'];
@@ -1449,6 +1457,8 @@
       </div>
       ${_presetNote ? `<div class="ta-btn-note" style="margin:-12px 0 16px;">${esc(_presetNote)}</div>` : ''}
 
+      ${offerNoteHtml()}
+
       ${renderProposePanel()}
 
       ${renderTradeSummary()}
@@ -1535,6 +1545,47 @@
   // shared-utils' sleeperProposeTrade. Sleeper leagues only, and only when the
   // signed-in user is one of the teams — Sleeper makes the token's owner the proposer.
 
+  // ── Countering an open offer (&x=) ──
+  // Sleeper closes the old offer and sends the new one in a single request
+  // (sleeperProposeTrade's `replaces`), for offers to me and ones I sent.
+
+  // Reads the offer on page load. Anything but a clean read leaves _offer null, and
+  // the button stays a plain Propose — with a note saying why.
+  async function loadOffer() {
+    if (!presetTxId || isEspn || _myRosterId == null || !SharedAuth.getUser?.()?.has_token) return;
+    try {
+      const tx = await sleeperOpenTrade({ apiBase: API, leagueId: lgId, rosterId: _myRosterId, txId: presetTxId });
+      if (!tx) { _offerNote = 'This offer is no longer open in Sleeper, so anything you send from here is a new offer.'; return; }
+      const rids = [...new Set([...(tx.roster_ids || []), ...tradeAssetsFromSleeperTx(tx).flatMap(a => [a.from, a.to])].map(Number))];
+      const nameOf = rid => displayName(_rawData.teams.find(t => t.rosterId === Number(rid)) || { rosterId: rid });
+      const left = (tx.waiver_budget || []).map(w => {
+        const [from, to, amount] = typeof w === 'string' ? w.split(',') : [w.sender, w.receiver, w.amount];
+        return `$${amount} FAAB (${nameOf(from)} → ${nameOf(to)})`;
+      });
+      _offer = { tx, mine: String(tx.creator) === String(_myUserId), rids, left };
+    } catch (e) {
+      _offerNote = `Couldn’t read the original offer (${e.message}), so it can’t be countered from here. Reload to try again.`;
+    }
+  }
+
+  // The offer the current trade would replace. Only while everyone in it is still in
+  // the trade: an offer to somebody else shouldn't close this one.
+  function offerToReplace() {
+    return _offer && _offer.rids.every(r => _teamIds.includes(r)) ? _offer : null;
+  }
+
+  const assetsKey = assets => tradeAssetsToParam(assets).split(',').sort().join(',');
+
+  function offerNoteHtml() {
+    const o = offerToReplace();
+    const txt = o
+      ? (o.mine ? 'This is an open offer you sent. Change it below; sending the new version withdraws this one.'
+                : 'This is an open offer to you. Change it below; sending a counter declines this one.')
+        + (o.left.length ? ` Can’t be carried over: ${o.left.join(', ')}.` : '')
+      : _offer ? 'The open offer isn’t affected by this trade, since its teams have changed.' : _offerNote;
+    return txt ? `<div class="ta-btn-note" style="margin:-12px 0 16px;">${esc(txt)}</div>` : '';
+  }
+
   // The builder's selections as shared-utils trade assets, labelled for display.
   function currentTradeAssets() {
     const { teams } = _rawData;
@@ -1571,6 +1622,10 @@
       const t = _rawData.teams.find(tm => tm.rosterId === idle[0]);
       return `${esc(displayName(t))} isn’t sending or receiving anything`;
     }
+    const o = offerToReplace();
+    if (o && assetsKey(assets) === assetsKey(tradeAssetsFromSleeperTx(o.tx))) {
+      return o.mine ? 'Change the trade to send a new version' : 'Change the trade to counter it';
+    }
     return null;
   }
 
@@ -1579,7 +1634,7 @@
     const blocker = proposeBlocker(currentTradeAssets());
     if (blocker) return `<span class="ta-btn-note">${blocker}</span>`;
     const busy = _propose && _propose.stage !== 'error';
-    return `<button class="ta-btn" onclick="openPropose()" ${busy ? 'disabled' : ''}>Propose in Sleeper</button>`;
+    return `<button class="ta-btn" onclick="openPropose()" ${busy ? 'disabled' : ''}>${!offerToReplace() ? 'Propose in Sleeper' : offerToReplace().mine ? 'Replace My Offer' : 'Counter in Sleeper'}</button>`;
   }
 
   function fmtExpiry(secs) {
@@ -1600,11 +1655,14 @@
       const exp = _propose.tx?.settings?.expires_at;
       const others = _teamIds.filter(rid => rid !== _myRosterId).map(nameOf).join(' & ');
       return `<div class="ta-propose ok">
-        <div class="ta-propose-title">✓ Offer sent to ${others}</div>
+        <div class="ta-propose-title">✓ ${!_propose.offer ? 'Offer' : _propose.offer.mine ? 'New version' : 'Counter'} sent to ${others}</div>
         <div class="ta-propose-meta">${exp ? `Expires ${esc(fmtExpiry(exp))} · ` : ''}${sleeperLink}</div>
         <div class="ta-propose-msg">${_propose.dm?.ok
           ? '💬 Trade card sent to your DM with them'
           : `⚠ DM not sent (${esc(_propose.dm?.msg || 'unknown error')}). The offer is still live; they’ll see it in the league’s trades.`}</div>
+        ${!_propose.offer ? '' : `<div class="ta-propose-msg">${_propose.oldClosed
+          ? `The original offer is ${_propose.offer.mine ? 'withdrawn' : 'declined'}.`
+          : `⚠ Couldn’t confirm the original offer was ${_propose.offer.mine ? 'withdrawn' : 'declined'}. Check it in Sleeper.`}</div>`}
         <button class="ta-btn-secondary" onclick="closePropose()">Done</button>
       </div>`;
     }
@@ -1619,12 +1677,13 @@
       </div>`;
     }
 
-    // Each side's playoff odds now — and, when this exact trade has been analyzed
-    // (any builder change clears _analysis), what the sim says they become.
+    // Each side's playoff odds now — and, when this exact trade is the one that was
+    // analyzed (edits leave the last analysis on screen), what the sim says they become.
+    const analyzed = _analysis?.assetsKey === assetsKey(assets) ? _analysis : null;
     const oddsLine = rid => {
       const t = teams.find(tm => tm.rosterId === rid);
       if (t?.playoffOdds == null) return '';
-      const after = _analysis?.perTeam?.find(pt => pt.rosterId === rid)?.afterOdds;
+      const after = analyzed?.perTeam?.find(pt => pt.rosterId === rid)?.afterOdds;
       const a = after != null ? fmtOdds(after) : null;
       return `<div class="ta-propose-odds">${isPointsOnly ? 'Most-points odds' : 'Playoff odds'} ${teamOddsHtml(t, true)}${a ? ` → <span style="color:${a.color};font-weight:${a.weight};">${a.label}</span>` : ''}</div>`;
     };
@@ -1641,12 +1700,18 @@
       </div>`;
     }).join('');
     const expiry = Math.floor(Date.now() / 1000) + SLEEPER_TRADE_EXPIRY_SECS;
+    const o = _propose.offer;
+    const replaceLine = !o ? '' : `<div class="ta-propose-msg">${o.mine
+        ? 'Your original offer is withdrawn when this one is sent.'
+        : 'Their original offer is declined when this one is sent. You can’t accept it after that.'}${
+        o.left.length ? ` Not carried over: ${esc(o.left.join(', '))}.` : ''}</div>`;
     return `<div class="ta-propose">
-      <div class="ta-propose-title">Send this offer in Sleeper?</div>
+      <div class="ta-propose-title">${!o ? 'Send this offer in Sleeper?' : o.mine ? 'Replace your offer with this one?' : 'Send this counter in Sleeper?'}</div>
       <div class="ta-propose-sides">${sides}</div>
+      ${replaceLine}
       <div class="ta-propose-meta">2-day exploding offer (expires ~${esc(fmtExpiry(expiry))}). The other manager${_teamIds.length > 2 ? 's are' : ' is'} notified right away, with a trade card in your DM — to take it back, withdraw it in Sleeper.</div>
       <div class="ta-btn-row" style="margin-bottom:0;">
-        <button class="ta-btn" onclick="sendPropose()">✓ Send Offer</button>
+        <button class="ta-btn" onclick="sendPropose()">✓ ${!o ? 'Send Offer' : o.mine ? 'Replace Offer' : 'Send Counter'}</button>
         <button class="ta-btn-secondary" onclick="closePropose()">Cancel</button>
       </div>
     </div>`;
@@ -1655,7 +1720,7 @@
   function openPropose() {
     const assets = currentTradeAssets();
     if (!assets.length || proposeBlocker(assets)) return;
-    _propose = { stage: 'confirm', assets };
+    _propose = { stage: 'confirm', assets, offer: offerToReplace() };
     renderTradeBuilder();
   }
 
@@ -1669,8 +1734,8 @@
   // reject (or, worse, one the other manager sees as nonsense).
   async function sendPropose() {
     if (_propose?.stage !== 'confirm') return;
-    const { assets } = _propose;
-    _propose = { stage: 'sending', assets };
+    const { assets, offer } = _propose;
+    _propose = { stage: 'sending', assets, offer };
     renderTradeBuilder();
     try {
       const [rosters, traded] = await Promise.all([
@@ -1688,7 +1753,20 @@
       if (stale.length) {
         throw new Error(`No longer with the team sending them: ${stale.map(a => a.label).join(', ')}. Reload the page to pick up the latest rosters.`);
       }
-      const tx = await sleeperProposeTrade({ apiBase: API, leagueId: lgId, assets });
+      const readOffer = () => sleeperOpenTrade({ apiBase: API, leagueId: lgId, rosterId: _myRosterId, txId: offer.tx.transaction_id });
+      if (offer && !await readOffer()) {
+        _offer = null;
+        _offerNote = 'The original offer is no longer open in Sleeper, so anything you send from here is a new offer.';
+        throw new Error('The original offer is no longer open — it was accepted, declined, withdrawn or has expired. Nothing was sent.');
+      }
+      const tx = await sleeperProposeTrade({ apiBase: API, leagueId: lgId, assets, replaces: offer?.tx });
+      // Closed by that request; a later send from this page is a new offer. Read it back,
+      // because an original left open could still be accepted alongside this one.
+      let oldClosed = false;
+      if (offer) {
+        _offer = null; _offerNote = '';
+        try { oldClosed = !await readOffer(); } catch {}
+      }
       // The trade is live from here on; the DM is best-effort and reported separately.
       let dm;
       try {
@@ -1701,9 +1779,9 @@
       } catch (e) {
         dm = { ok: false, msg: e.message };
       }
-      _propose = { stage: 'sent', assets, tx, dm };
+      _propose = { stage: 'sent', assets, tx, dm, offer, oldClosed };
     } catch (e) {
-      _propose = { stage: 'error', assets, msg: e.message };
+      _propose = { stage: 'error', assets, offer, msg: e.message };
     }
     renderTradeBuilder();
   }
@@ -1738,7 +1816,8 @@
         else missing.push(`${a.season} round ${a.round} pick (from ${nameOf(a.from)})`);
       }
     }
-    if (missing.length) _presetNote = `Not included in this analysis: ${missing.join(', ')}.`;
+    if (_offer) _offer.left.push(...missing);
+    else if (missing.length) _presetNote = `Not included in this analysis: ${missing.join(', ')}.`;
     return _routes.some(r => r.size > 0);
   }
 
@@ -1749,6 +1828,7 @@
     setTimeout(() => {
       try {
         _analysis = executeTradeAnalysis();
+        if (_analysis) _analysis.assetsKey = assetsKey(currentTradeAssets());
         renderTradeBuilder();
       } catch(e) {
         document.getElementById('content').innerHTML = errHtml(e);
@@ -2002,6 +2082,7 @@
 
       // A whole trade passed in (Trades tab "Analyze") — load it and run the analysis.
       if (presetTrade.length && !isEspn) {
+        await loadOffer();
         if (applyPresetTrade(presetTrade)) { _painted = true; renderTradeBuilder(); analyzeClick(); return; }
         _teamIds = _myRosterId != null && _rawData.teams.some(t => t.rosterId === _myRosterId) ? [_myRosterId] : [];
       }

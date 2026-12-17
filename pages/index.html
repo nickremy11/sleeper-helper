@@ -360,6 +360,11 @@ footer a:hover { color: var(--gold); }
 .lsw-lg-head { display: grid; grid-template-columns: minmax(0,320px) 46px minmax(0,1fr) auto; column-gap: 14px; align-items: center; min-height: 40px; padding: 5px 12px; background: var(--brown-mid); }
 .lsw-lg-head .diff-slot { width: auto; }
 .lsw-lg-name { font-family: var(--font-head), serif; font-weight: 700; font-size: 0.9rem; color: var(--cream); min-width: 0; overflow-wrap: anywhere; }
+.lsw-warn { padding: 0 12px 8px; font-size: 0.75rem; color: var(--c-amber); }
+.lsw-blocked { padding: 10px 12px; font-size: 0.75rem; line-height: 1.5; color: var(--parchment); border-top: 1px solid var(--brown-mid); }
+.lsw-blocked b { color: var(--c-amber); }
+.lsw-blocked div { margin-top: 4px; }
+.lsw-blocked span { font-weight: 600; }
 .lsw-lg-note, .lsw-lg-act { font-size: 0.7rem; color: var(--parchment); }
 .lsw-league { border-top: 1px solid var(--brown-mid); }
 .lsw-league:first-child { border-top: none; }
@@ -1074,7 +1079,7 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 <script src="/shared-nav.js?v=20261204"></script>
 <script src="/shared-auth.js?v=20261212"></script>
 <script src="/shared-core.js?v=20261209"></script>
-<script src="/shared-utils.js?v=20261209b"></script>
+<script src="/shared-utils.js?v=20261216"></script>
 <script src="/league-engine.js?v=20261215e"></script>
 <script src="/waiver-claims.js?v=20261215"></script>
 <script src="/miracle.js?v=20261117"></script>
@@ -1082,16 +1087,16 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 <!-- Before core.js on purpose: it defines loadEspnLeagues/loadOneEspnLeague too, and the app's must win. -->
 <script src="/league-matchups.js?v=20261209b"></script>
 <script src="/app/core.js?v=20261201"></script>
-<script src="/app/trades.js?v=20261129"></script>
+<script src="/app/trades.js?v=20261216"></script>
 <script src="/app/mass-offers.js?v=20261207"></script>
 <script src="/app/player-finder.js?v=20261125"></script>
 <script src="/app/waivers.js?v=20261215"></script>
 <script src="/app/claims.js?v=20261215"></script>
-<script src="/app/ir-swap.js?v=20261216"></script>
-<script src="/app/lineups.js?v=20261216e"></script>
-<script src="/app/ranks-grid.js?v=20261216b"></script>
+<script src="/app/ir-swap.js?v=20261216b"></script>
+<script src="/app/lineups.js?v=20261216f"></script>
+<script src="/app/ranks-grid.js?v=20261216c"></script>
 <script src="/app/roi.js?v=20261209d"></script>
-<script src="/app/guide.js?v=20261216"></script>
+<script src="/app/guide.js?v=20261216b"></script>
 <script src="/app/drafts.js?v=20261209"></script>
 <script src="/app/rostership.js?v=20261125"></script>
 <script src="/app/league-summaries.js?v=20261215f"></script>

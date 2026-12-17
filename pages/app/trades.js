@@ -103,7 +103,7 @@ async function renderTrades() {
         <div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
           <a class="ghost-btn" style="text-decoration:none;display:inline-block;" target="_blank" rel="noopener" href="https://sleeper.com/leagues/${esc(t._lgId)}/trades">Open in Sleeper ↗</a>
           <a class="ghost-btn" style="text-decoration:none;display:inline-block;" target="_blank" rel="noopener"
-             href="/trade-analyzer?league=${encodeURIComponent(t._lgId)}&t=${encodeURIComponent(tradeAssetsToParam(tradeAssetsFromSleeperTx(t)))}">⇄ Analyze</a>
+             href="/trade-analyzer?league=${encodeURIComponent(t._lgId)}&t=${encodeURIComponent(tradeAssetsToParam(tradeAssetsFromSleeperTx(t)))}&x=${encodeURIComponent(t.transaction_id)}">⇄ Analyze ${isIncoming ? '/ Counter' : '/ Change'}</a>
         </div>
       </div>`;
     }).join(''));

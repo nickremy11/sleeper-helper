@@ -440,7 +440,7 @@ function rgSwapHtml(fix, pid) {
 
   if (!(fix.players || []).map(String).includes(pid)) return empty('Not on your roster in this league.');
   const opts = luBenchOptions(fix, pid);
-  if (!opts.length) return empty(`He can't be started here — ${esc(luBenchWhyNot(fix, pid))}.`);
+  if (!opts.length) return empty(`He can't be started here: ${esc(luBenchWhyNot(fix, pid))}.`);
   const me = luOptRow(fix, pid, { cls: ' cur', landSlot: luNormPos(p.position), tag: `<span style="color:var(--c-green);">▸ </span>` });
   const pc = luPtsCtx(fix);
   const list = opts.map(o => {
@@ -453,7 +453,7 @@ function rgSwapHtml(fix, pid) {
     const row = luOptRow(fix, o.out, { landSlot: o.slot, tag, via, action: btn(o.slotIdx, pid, '⇄ Swap') });
     return o.out === '0' ? row.replace(esc(luPlayerName('0')), '<i style="color:var(--brown-light);">empty slot</i>') : row;
   }).join('');
-  return `${title}<div class="rg-swap-pad" style="font-size:0.7rem;color:var(--parchment);margin-bottom:8px;">On your bench — choose which starter he replaces.</div>
+  return `${title}<div class="rg-swap-pad" style="font-size:0.7rem;color:var(--parchment);margin-bottom:8px;">${luOnIr(fix, pid) ? `He's ${esc(luIrRoom(opts[0].ir))}. You'll confirm that move when you swap. Choose` : 'On your bench — choose'} which starter he replaces.${luStatusWarn(pid) ? `<div class="lsw-warn" style="padding:6px 0 0;">⚠ ${esc(luStatusWarn(pid))}</div>` : ''}</div>
     ${luOptHead('Starts over…')}${me}<div class="lc-opts-list">${list}</div>${foot('')}`;
 }
 
@@ -462,7 +462,8 @@ async function rgSwapDo(slotIdx, inPid) {
   if (!fix || luReadOnly(fix) || !luCanWrite()) return;
   const msg = document.getElementById('rg-swap-msg');
   const say = (c, t) => { if (msg) msg.innerHTML = `<span style="color:${c};">${t}</span>`; };
-  const plan = lswPlanFor(fix, slotIdx, inPid);
+  // A bench player I picked may be on IR: his own list says if he can come off.
+  const plan = lswPlanFor(fix, slotIdx, inPid) || luBenchOptions(fix, inPid).find(o => o.slotIdx === slotIdx)?.plan;
   if (!plan) { say('var(--c-red)', '✗ that swap is no longer possible'); return; }
   say('var(--brown-light)', 'applying…');
   const next = fix.starters.map(String);

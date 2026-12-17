@@ -490,8 +490,12 @@ const SLEEPER_TRADE_EXPIRY_SECS = 2 * 86400;
 //   draft_picks   "orig,season,round,to,from"   — the same string the Trades tab parses
 //   waiver_budget "from,to,amount"               — no FAAB support yet, so always []
 //   expires_at    unix seconds
+//   reject_transaction_id / _leg   the open offer this one replaces ({transaction_id, leg}
+//                  as `replaces`). Sleeper's own Counter (an offer to me) and Modify (one
+//                  I sent) are both this: one request that closes the old offer and
+//                  sends the new one. Read from sleeper.com's client, 2026-12-16.
 // Inlined values are validated first, so nothing but digits reaches the query text.
-function sleeperProposeTradeBody(leagueId, assets, expiresAt) {
+function sleeperProposeTradeBody(leagueId, assets, expiresAt, replaces) {
   const lg = String(leagueId);
   if (!/^\d+$/.test(lg)) throw new Error('Not a Sleeper league: ' + lg);
   const rid = v => { const n = Number(v); if (!Number.isInteger(n) || n <= 0) throw new Error('Bad roster id: ' + v); return n; };
@@ -512,8 +516,14 @@ function sleeperProposeTradeBody(leagueId, assets, expiresAt) {
   }
   const exp = Math.floor(Number(expiresAt));
   if (!Number.isFinite(exp)) throw new Error('Bad expiry');
+  let reject = '';
+  if (replaces) {
+    const id = String(replaces.transaction_id), leg = Number(replaces.leg);
+    if (!/^\d+$/.test(id) || !Number.isInteger(leg) || leg < 0) throw new Error('Bad offer to replace: ' + id);
+    reject = `,reject_transaction_id: "${id}",reject_transaction_leg: ${leg}`;
+  }
   const query = `mutation propose_trade($k_adds: [String], $v_adds: [Int], $k_drops: [String], $v_drops: [Int]) {
-        propose_trade(league_id: "${lg}",draft_picks: ${JSON.stringify(picks)},k_adds: $k_adds,v_adds: $v_adds,k_drops: $k_drops,v_drops: $v_drops,waiver_budget: [],expires_at: ${exp}){
+        propose_trade(league_id: "${lg}",draft_picks: ${JSON.stringify(picks)},k_adds: $k_adds,v_adds: $v_adds,k_drops: $k_drops,v_drops: $v_drops,waiver_budget: [],expires_at: ${exp}${reject}){
           adds
           consenter_ids
           created
@@ -561,13 +571,31 @@ async function sleeperGql({ apiBase, op, query, variables = {}, token }) {
 
 // Sends the offer. Resolves to Sleeper's transaction
 // ({transaction_id, status:'proposed', settings.expires_at, …}).
-async function sleeperProposeTrade({ apiBase, leagueId, assets, token, expiresAt }) {
+// `replaces` (an open transaction) makes it a counter — see sleeperProposeTradeBody.
+async function sleeperProposeTrade({ apiBase, leagueId, assets, token, expiresAt, replaces }) {
   const exp  = expiresAt ?? Math.floor(Date.now() / 1000) + SLEEPER_TRADE_EXPIRY_SECS;
-  const body = sleeperProposeTradeBody(leagueId, assets, exp);
+  const body = sleeperProposeTradeBody(leagueId, assets, exp, replaces);
   const data = await sleeperGql({ apiBase, op: body.operationName, query: body.query, variables: body.variables, token });
   const tx = data?.propose_trade;
   if (!tx?.transaction_id) throw new Error('Sleeper did not confirm the trade');
   return tx;
+}
+
+// One of my offers by transaction id, or null when it is no longer open (accepted,
+// declined, withdrawn, expired). Throws when Sleeper can't be read.
+async function sleeperOpenTrade({ apiBase, leagueId, rosterId, txId, token }) {
+  if (!/^\d+$/.test(String(leagueId)) || !Number.isInteger(Number(rosterId))) throw new Error('Bad league or roster');
+  const op = 'league_transactions_filtered';
+  const data = await sleeperGql({ apiBase, op, token, query: `query ${op} {
+        ${op}(league_id: "${leagueId}", roster_id_filters: [${Number(rosterId)}], type_filters: ["trade"], leg_filters: [], status_filters: []){
+          adds consenter_ids created creator draft_picks drops league_id leg metadata roster_ids settings status status_updated transaction_id type waiver_budget
+        }
+      }` });
+  if (!Array.isArray(data?.[op])) throw new Error('Sleeper returned no trades');
+  const tx = data[op].find(t => String(t.transaction_id) === String(txId));
+  if (tx?.status !== 'proposed') return null;
+  const exp = tx.settings?.expires_at;
+  return exp && exp * 1000 <= Date.now() ? null : tx;
 }
 
 // ── Trade DM ──

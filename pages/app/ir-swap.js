@@ -3,6 +3,7 @@
 // Sleeper locks a roster while someone on IR no longer qualifies for it, so the
 // lineup can't be set until he comes off. irCheck() finds him and who could take
 // the spot; luIrAsk() asks; luIrApply() makes the move just before the lineup.
+// Same for a player on IR the new lineup starts (`bring`): he has to come off first.
 // Called from luPutStarters and the "apply all" buttons (app/lineups.js).
 // The rules and the request are the ones sleeper.com uses. Tests: tests/ir-swap.test.js.
 
@@ -23,13 +24,15 @@ function irRank(status) {
 // league = {settings, roster_positions}; roster = {players, reserve, taxi};
 // statusOf(pid) → injury status, '' when healthy, undefined when the player is unknown
 // (Sleeper skips those too); lineup = the starters about to be set; locked(pid) = game started.
-// → null when IR is fine, else {off, on, open, need, why}. `why` = it can't be fixed here.
-function irCheck({ league, roster, statusOf, lineup, locked }) {
+// bring = players on IR this lineup wants to start; they come off whatever their status.
+// → null when IR is fine, else {off, on, open, need, why, bring}. `why` = it can't be fixed here.
+function irCheck({ league, roster, statusOf, lineup, locked, bring = [] }) {
   const st = league?.settings || {};
   if (!(st.reserve_slots > 0) || !league.roster_positions?.length) return null;
   const ids = a => (a || []).map(String).filter(p => p && p !== '0');
   const reserve = ids(roster.reserve), taxi = ids(roster.taxi), players = ids(roster.players);
-  const off = reserve.filter(p => { const s = statusOf(p); return s !== undefined && !irEligible(s, st); });
+  bring = reserve.filter(p => ids(bring).includes(p));
+  const off = reserve.filter(p => { if (bring.includes(p)) return true; const s = statusOf(p); return s !== undefined && !irEligible(s, st); });
   if (!off.length) return null;
 
   const size = league.roster_positions.filter(p => p !== 'IR' && p !== 'TAXI').length;
@@ -45,7 +48,7 @@ function irCheck({ league, roster, statusOf, lineup, locked }) {
       : all.every(p => locked(p)) ? 'the only IR-eligible players have already kicked off'
       : 'not enough IR-eligible players are free to take the spot';
   }
-  return { off, on, open, need, why };
+  return { off, on, open, need, why, bring };
 }
 
 // moves = [{off, on}], on '' = he just takes an open roster spot. Checked against the
@@ -71,7 +74,8 @@ function irReserveQuery(leagueId, rosterId, reserve) {
 // ── Reading a league ──
 const irLeague = fix => S.leagueDetails[fix.leagueId];
 function irRun(fix, roster, map, lineup) {
-  return irCheck({ league: irLeague(fix), roster, lineup, locked: luLocked,
+  const cur = new Set((fix.starters || []).map(String));
+  return irCheck({ league: irLeague(fix), roster, lineup, locked: luLocked, bring: (lineup || []).map(String).filter(p => !cur.has(p)),
     statusOf: p => { const x = map?.[p] || S.players[p]; return x ? x.injury_status || '' : undefined; } });
 }
 // From what the tab already loaded: no request. Only decides whether to look closer.
@@ -90,6 +94,7 @@ async function luIrFresh(fix, lineup) {
   if (!mine) throw new Error('Your roster didn’t load');
   fix._roster = { players: mine.players || [], reserve: mine.reserve || [], taxi: mine.taxi || [] };
   fix._irMap = mine.player_map || null;
+  fix.excluded = new Set([...fix._roster.reserve, ...fix._roster.taxi].map(String));
   return irRun(fix, fix._roster, fix._irMap, lineup);
 }
 
@@ -112,7 +117,32 @@ function luIrNote(fix) {
   return n ? ' · ' + n : '';
 }
 function luIrWhy(fix, chk) {
+  if (chk.bring.length) return `${chk.bring.map(luPlayerName).join(', ')} can’t come off IR: ${irFull(chk)}${chk.why}`;
   return `${chk.off.map(luPlayerName).join(', ')} no longer qualif${chk.off.length > 1 ? 'y' : 'ies'} for IR, and ${chk.why}. Fix it in Sleeper first.`;
+}
+
+const irFull = chk => chk.need && chk.off.length === 1 ? 'your roster is full and ' : '';
+
+// ── A player on IR I want to start ──
+function luOnIr(fix, pid) {
+  pid = String(pid);
+  return (fix._roster?.reserve || []).map(String).includes(pid) || !!fix._espnIr?.has(pid);
+}
+// Why he can't come off IR here, whoever he'd replace; '' = he can.
+function luIrStuck(fix, pid) {
+  if (luReadOnly(fix)) return `on IR, so activate him in ${luPlatform(fix)} first`;
+  const chk = luIrSuspect(fix, [pid]);
+  if (!chk) return 'on IR';
+  if (!chk.why) return '';
+  const also = chk.off.filter(p => p !== String(pid)).map(luPlayerName).join(', ');
+  return also ? `on IR; ${also} has to come off IR too, and ${chk.why}` : `on IR, ${irFull(chk)}${chk.why}`;
+}
+// What makes room for him, for the league row: 'on IR, Out Guy can take his spot'.
+function luIrRoom(chk) {
+  if (!chk) return '';
+  const [first, ...rest] = chk.on;
+  return chk.open >= chk.off.length ? 'on IR, and you have an open roster spot'
+    : `on IR, and ${luPlayerName(first)}${rest.length ? ` or ${rest.length} other${rest.length > 1 ? 's' : ''}` : ''} can take his IR spot`;
 }
 
 // Before a bulk write: one question covering every league that needs it. `list` is
@@ -138,16 +168,17 @@ function luIrAsk(rows) {
       return [luNormPos(S.players[p]?.position), x.injury_status || 'no injury status'].filter(Boolean).join(', ');
     };
     const many = rows.length > 1;
+    const must = rows.every(r => r.chk.bring.length);   // a lineup starting someone on IR can't go without the move
     const ov = document.createElement('div');
     ov.id = 'lu-ir-modal';
     ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:10000;display:flex;align-items:center;justify-content:center;padding:20px;';
     ov.innerHTML = `<div class="lu-modal" role="dialog" aria-modal="true" aria-labelledby="lu-ir-title">
-      <div class="lu-modal-title" id="lu-ir-title">Fix IR first?</div>
-      <div class="ir-lede">Sleeper won’t take a lineup while someone on IR no longer qualifies for it. ${many ? 'Make these moves' : 'Make this move'} along with the lineup${many ? 's' : ''}?</div>
+      <div class="lu-modal-title" id="lu-ir-title">${must ? 'Take him off IR?' : 'Fix IR first?'}</div>
+      <div class="ir-lede">${must ? 'He has to come off IR before he can start.' : 'Sleeper won’t take a lineup while someone on IR no longer qualifies for it.'} ${many ? 'Make these moves' : 'Make this move'} along with the lineup${many ? 's' : ''}?</div>
       ${rows.map((r, i) => `<div class="lu-modal-box ir-lg">
         <label class="ir-name"><input type="checkbox" data-row="${i}" checked${many ? '' : ' hidden'}> ${esc(r.fix.leagueName)}</label>
         ${r.chk.off.map((p, j) => `<div class="ir-move">
-          <div><b>${esc(luPlayerName(p))}</b> <span class="ir-sub">(${esc(tag(r, p))})</span> comes off IR to your bench</div>
+          <div><b>${esc(luPlayerName(p))}</b> <span class="ir-sub">(${esc(tag(r, p))})</span> comes off IR ${r.chk.bring.includes(p) ? 'and starts' : 'to your bench'}</div>
           <label>To IR: <select data-row="${i}" data-off="${esc(p)}">
             ${r.chk.on.map((q, k) => `<option value="${esc(q)}"${k === j ? ' selected' : ''}>${esc(luPlayerName(q))} (${esc(tag(r, q))})</option>`).join('')}
             ${r.chk.open > 0 ? `<option value=""${j >= r.chk.on.length ? ' selected' : ''}>Nobody: use an open roster spot</option>` : ''}
@@ -157,7 +188,7 @@ function luIrAsk(rows) {
       </div>`).join('')}
       <div class="ir-btns">
         <button class="setup-btn go" data-act="yes">${many ? 'Make checked IR moves + set lineups' : 'Make IR move + set lineup'}</button>
-        <button class="ghost-btn" data-act="no">Set lineup${many ? 's' : ''} only</button>
+        ${must ? '' : `<button class="ghost-btn" data-act="no">Set lineup${many ? 's' : ''} only</button>`}
         <button class="ghost-btn" data-act="cancel">Cancel</button>
       </div></div>`;
     const done = v => { document.removeEventListener('keydown', onKey); ov.remove(); resolve(v); };
