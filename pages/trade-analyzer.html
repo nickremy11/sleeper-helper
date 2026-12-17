@@ -239,6 +239,7 @@
     .ta-delta-flat-txt{ color: var(--brown-light); }
 
     /* ── Full lineup display ── */
+    .ta-lineup-src  { text-transform: none; letter-spacing: 0; font-family: var(--font-body), serif; font-size: 0.72rem; margin-left: 6px; }
     .ta-lineup-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-bottom: 24px; }
     @media (max-width: 620px) { .ta-lineup-grid { grid-template-columns: 1fr; } }
     .ta-lineup-card { background: var(--brown-dark); border: 1px solid var(--brown-mid); border-radius: 3px; padding: 14px; }
@@ -323,7 +324,7 @@
   <script src="/shared-nav.js?v=20261204"></script>
   <script src="/shared-core.js?v=20261209"></script>
   <script src="/shared-utils.js?v=20261216"></script>
-  <script src="/league-engine.js?v=20261215e"></script>
+  <script src="/league-engine.js?v=20261216"></script>
   <script src="/shared-auth.js?v=20261212"></script>
   <script>
   'use strict';
@@ -466,10 +467,22 @@
     return slot;
   }
 
-  // Returns starters list (with slot property) and bench
-  function buildOptimalLineup(pids, fcMap, projMap, useFc, sc, rp, players) {
-    const pool = lineupPool(pids, players, pid => useFc ? ((fcMap[pid] ?? 0) / 100) : computeProjPts(projMap?.[pid], sc));
+  // Who starts, for the Starting Lineups cards: the My Ranks set picked at the top
+  // of the page, by overall rank. Projections (else FantasyCalc value) only order
+  // players the set doesn't rank — or everyone, when no set is loaded. Built when
+  // drawn, not when analyzed, so switching sets moves the lineups. Display only:
+  // the odds and Playoff Power above always use projections.
+  const taRanked = () => typeof MRB !== 'undefined' && Object.keys(MRB.index || {}).length > 0;
+  function buildOptimalLineup(pids, src) {
+    const { fcMap, scoringSettings, rp, players } = _rawData;
+    const ranks = taRanked() ? MRB.index : {};
+    const pool = lineupPool(pids, players, pid => rankLineupVal(ranks[String(pid)]?.overall,
+      src.projMap ? computeProjPts(src.projMap[pid], scoringSettings) : (fcMap[pid] ?? 0) / 100));
     return pickOptimalLineup(pool, rp);
+  }
+  function lineupSrcNote(src) {
+    if (taRanked()) return `by My Ranks${MRB.sourceLabel ? ' · ' + MRB.sourceLabel : ''}`;
+    return src.projMap ? `by Week ${src.week} projections` : 'by FantasyCalc value';
   }
 
   // ── Data loading ───────────────────────────────────────────────────────────
@@ -921,7 +934,7 @@
   }
 
   function executeTradeAnalysis() {
-    const { teams, players, rp, scoringSettings, fcMap } = _rawData;
+    const { teams, players, rp, scoringSettings } = _rawData;
     const { matchupsByWeek, futureWeeks, projectionsByWeek, muMap, sigmaMap, useFc, median: isMedian } = _simData;
 
     const cloned = teams.map(t => ({ ...t, playerList: t.playerList.map(p => ({...p})), pickList: t.pickList.map(p => ({...p})) }));
@@ -996,8 +1009,13 @@
       powerAfter  = powerBefore && taPowerScores(afterPids, _simData.pp);
     }
 
-    const projMap   = futureWeeks.length > 0 ? (projectionsByWeek[futureWeeks[0]] || {}) : {};
-    const lineupFc  = useFc || futureWeeks.length === 0;
+    // Orders players My Ranks doesn't cover (see buildOptimalLineup): the next
+    // regular-season week's projections, then the playoff week's, else FC value.
+    const lineupSrc = futureWeeks.length > 0 && !useFc
+      ? { week: futureWeeks[0], projMap: projectionsByWeek[futureWeeks[0]] || {} }
+      : futureWeeks.length === 0 && powerBefore
+        ? { week: _simData.pp.weeks[0], projMap: _simData.pp.proj[0] }
+        : { week: null, projMap: null };
 
     const perTeam = _teamIds.map((rid, sideIdx) => {
       const orig  = beforeBySide[sideIdx];
@@ -1012,12 +1030,12 @@
         afterLast:    futureWeeks.length > 0 ? (afterLastMap[rid] ?? null) : null,
         beforePower:  powerBefore?.[rid]?.score ?? null,
         afterPower:   powerAfter?.[rid]?.score ?? null,
-        lineupBefore: buildOptimalLineup(orig.playerList.map(p => p.pid),  fcMap, projMap, lineupFc, scoringSettings, rp, players),
-        lineupAfter:  buildOptimalLineup(cTeam.playerList.map(p => p.pid), fcMap, projMap, lineupFc, scoringSettings, rp, players),
+        pidsBefore:   orig.playerList.map(p => p.pid),
+        pidsAfter:    cTeam.playerList.map(p => p.pid),
       };
     });
 
-    return { beforeRanks, afterRanks, perTeam, numTeams: _rawData.numTeams };
+    return { beforeRanks, afterRanks, perTeam, lineupSrc, numTeams: _rawData.numTeams };
   }
 
   // ── Render helpers ──────────────────────────────────────────────────────────
@@ -1996,7 +2014,7 @@
     const lineupCardsHtml = perTeam.map((pt, i) => `
       <div class="ta-lineup-card">
         <div class="ta-lineup-lbl" style="color:${SIDE_COLORS[i]};">${names[i]}</div>
-        ${fullLineupHtml(pt.lineupBefore, pt.lineupAfter)}
+        ${fullLineupHtml(buildOptimalLineup(pt.pidsBefore, res.lineupSrc), buildOptimalLineup(pt.pidsAfter, res.lineupSrc))}
       </div>`).join('');
 
     return `
@@ -2017,7 +2035,7 @@
         ${oddsCardsHtml}
       </div>
 
-      <div class="ta-step-hdr">Starting Lineups — After Trade</div>
+      <div class="ta-step-hdr">Starting Lineups — After Trade <span class="ta-lineup-src">${esc(lineupSrcNote(res.lineupSrc))}</span></div>
       <div class="ta-lineup-grid">
         ${lineupCardsHtml}
       </div>

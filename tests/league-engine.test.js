@@ -11,7 +11,7 @@ const pages = path.join(__dirname, '..', 'pages');
 const src = ['shared-core.js', 'shared-utils.js', 'league-engine.js'].map(f => fs.readFileSync(path.join(pages, f), 'utf8')).join('\n');
 const ctx = { console, URLSearchParams, location: { hostname: 'helper.ffhistorian.com' }, window: { addEventListener() {} } };
 vm.createContext(ctx);
-const E = vm.runInContext(`${src}\n;({ SLOT_ELIG, lineupImprove, optimalLineupAndSigma, pickOptimalLineup, bracketByeSlots, runSimulation, finalStandingOdds, revaluePicksByOdds, playoffSeeds, sleeperMaxPf, ownedPicks, rosterOwnerNames, getPickValue, buildPickValueMap, fcTeMult, fcApplyTeMult, teSlotCount, ESPN_POS_MAP, crNormPos, normName, csvTable, espnMyTeam, espnSlotList, estimatePickSlots, bracketTitleOdds, bracketActiveRound, playoffRoundWeeks, bracketRosterIds, sleeperBracketSeeds, espnWinnersBracket })`, ctx);
+const E = vm.runInContext(`${src}\n;({ rankLineupVal, SLOT_ELIG, lineupImprove, optimalLineupAndSigma, pickOptimalLineup, bracketByeSlots, runSimulation, finalStandingOdds, revaluePicksByOdds, playoffSeeds, sleeperMaxPf, ownedPicks, rosterOwnerNames, getPickValue, buildPickValueMap, fcTeMult, fcApplyTeMult, teSlotCount, ESPN_POS_MAP, crNormPos, normName, csvTable, espnMyTeam, espnSlotList, estimatePickSlots, bracketTitleOdds, bracketActiveRound, playoffRoundWeeks, bracketRosterIds, sleeperBracketSeeds, espnWinnersBracket })`, ctx);
 
 const plain = v => JSON.parse(JSON.stringify(v));
 
@@ -30,6 +30,16 @@ test('every flex slot gets filled, narrowest first', () => {
   assert.deepStrictEqual(plain(starters.map(s => [s.slot, s.pid])),
     [['RB', 'r1'], ['WR', 'w1'], ['WRRB_FLEX', 'w2'], ['REC_FLEX', 't1'], ['FLEX', 'r2']]);
   assert.strictEqual(bench.length, 0);
+});
+
+test('a lineup picked by rank starts ranked players first, then unranked by fallback', () => {
+  const rank = { r1: 40, r2: 5, w1: 12 };
+  const proj = { r1: 22, r2: 3, w1: 8, w2: 30, w3: 10 };
+  const pool = ['r1', 'r2', 'w1', 'w2', 'w3'].map(pid => ({
+    pid, pos: pid[0] === 'r' ? 'RB' : 'WR', pts: E.rankLineupVal(rank[pid], proj[pid]) }));
+  const { starters } = E.pickOptimalLineup(pool, ['RB', 'WR', 'FLEX', 'WR', 'BN']);
+  assert.deepStrictEqual(plain(starters.map(s => [s.slot, s.pid])),
+    [['RB', 'r2'], ['WR', 'w1'], ['WR', 'w2'], ['FLEX', 'r1']]);
 });
 
 test('a lineup counts its WRRB_FLEX starter in mu', () => {

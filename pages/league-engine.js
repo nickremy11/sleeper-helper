@@ -67,6 +67,12 @@ function lineupPool(playerIds, players, ptsOf) {
   }).filter(Boolean);
 }
 
+// Sort value for a lineup picked by a ranking list: any ranked player beats any
+// unranked one, lower overall rank first; players the list doesn't cover (IDP on
+// a My Ranks board) follow in `fallback` order. Only for choosing who starts —
+// it isn't points, so never sum it.
+const rankLineupVal = (overall, fallback) => (overall > 0 ? 1e6 - overall : fallback || 0);
+
 // Returns {mu, sigma} for a team's optimal projected lineup for one week. Sigma
 // comes from the position CVs, so no historical data is needed.
 function optimalLineupAndSigma(playerIds, projMap, scoring, rosterPositions, players) {
