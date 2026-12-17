@@ -156,6 +156,11 @@
 .lm-lu td { padding: 5px 6px; border-bottom: 1px dashed rgba(var(--tint),0.07); vertical-align: middle; }
 .lm-lu tr:last-child td { border-bottom: none; }
 .lm-lu .lm-lu-slot { width: 52px; text-align: center; font-family: var(--font-display), serif; font-size: 0.6rem; letter-spacing: 0.06em; color: var(--brown-light); }
+.lm-lu td.lm-lu-slot { padding-left: 2px; padding-right: 2px; }
+.lm-lu-slot .rs-pos { box-sizing: border-box; width: 46px; max-width: 100%; padding: 2px 0; font-family: var(--font-body), serif; font-size: 0.62rem; font-weight: 700; letter-spacing: 0.04em; text-align: center; white-space: nowrap; }
+.lm-lu-slot .rs-pos + .rs-pos { margin-top: 2px; }
+.rs-pos-K   { background: #9fb3c8; }
+.rs-pos-DEF { background: #a7a7a7; }
 .lm-lu .lm-lu-pts { width: 62px; white-space: nowrap; }
 .lm-lu .lm-lu-pts.r { text-align: right; }
 .lm-lu-name { color: var(--parchment); font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -192,6 +197,7 @@
   .week-at { flex-basis: 100%; order: 10; margin-left: 0; }
   .week-auto { margin-left: auto; }
   .lm-lu .lm-lu-slot { width: 34px; font-size: 0.6rem; letter-spacing: 0; }
+  .lm-lu-slot .rs-pos { font-size: 0.6rem; letter-spacing: 0; }
   .lm-lu .lm-lu-pts { width: 48px; }
   .lm-lu td { padding: 4px 3px; }
   .lm-lu-name { font-size: 0.82rem; gap: 4px; }
@@ -847,6 +853,17 @@ function lmRootChip(pid) {
   return `<span class="lm-root" style="background:${rootColor(x.score)}" title="Root For Me ${x.score} — ${esc(scoreLabel(x.score))} (${where} contending matchup${x.mine + x.theirs !== 1 ? 's' : ''})">${x.score}</span>`;
 }
 
+// A lineup slot as a position chip, the Lineups tab's palette (.rs-pos). Flex slots stay
+// neutral, as they do there. ESPN names a few slots its own way, hence the map.
+const LM_CHIP_CLS = { QB: 'QB', TQB: 'QB', RB: 'RB', WR: 'WR', TE: 'TE', K: 'K', DEF: 'DEF', 'D/ST': 'DEF',
+  DL: 'DL', DE: 'DL', DT: 'DL', LB: 'LB', DB: 'DB', CB: 'DB', S: 'DB', IDP: 'IDP', DP: 'IDP' };
+const LM_CHIP_LABEL = { 'RB/WR': 'W/R', 'WR/TE': 'W/T' };
+function lmSlotChip(slot) {
+  if (!slot) return '';
+  const cls = LM_CHIP_CLS[slot];
+  return `<span class="rs-pos${cls ? ' rs-pos-' + cls : ''}">${esc(LM_CHIP_LABEL[slot] || slot)}</span>`;
+}
+
 function lmDetailHtml(r, opponent) {
   const mine = lmSideRows(r.my), theirs = lmSideRows(r.opp);
   const flash = Date.now() - (LM.builtAt || 0) < 3000;
@@ -879,8 +896,9 @@ function lmDetailHtml(r, opponent) {
   let body = '';
   for (let i = 0; i < n; i++) {
     const a = mine[i], b = theirs[i];
-    const slot = a?.slot && b?.slot && a.slot !== b.slot ? `${a.slot}/${b.slot}` : (a?.slot || b?.slot || '');
-    body += `<tr>${nameCell(a)}${ptsCell(a)}<td class="lm-lu-slot">${esc(slot)}</td>${ptsCell(b, true)}${nameCell(b, true)}</tr>`;
+    // Best ball sides can differ on a row: mine on top, his under it.
+    const slots = [...new Set([a?.slot, b?.slot].filter(Boolean))];
+    body += `<tr>${nameCell(a)}${ptsCell(a)}<td class="lm-lu-slot">${slots.map(lmSlotChip).join('')}</td>${ptsCell(b, true)}${nameCell(b, true)}</tr>`;
   }
   const tot = (s, right) => `<td class="lm-lu-pts${right ? ' r' : ''}"><span class="lm-lu-now">${lmNum(s.now)}</span>${r.final ? '' : `<div class="lm-lu-proj">proj ${lmNum(s.proj)}</div>`}</td>`;
   const left = s => lmCounts(s);
