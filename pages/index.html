@@ -346,6 +346,21 @@ footer a:hover { color: var(--gold); }
 .lu-modal-text::placeholder { color: var(--brown-light); }
 .lu-modal-text:focus { outline: none; border-color: var(--edge); }
 .lsw-panel { border: 1px solid var(--gold); border-radius: 2px; background: var(--brown-dark); overflow: hidden; }
+/* Injury Swap: the player's line, then one box per job with a bold title band —
+   red for lineups he comes out of, green for lineups he could go into. */
+.lsw-who { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 4px 4px 0; }
+.lsw-who-name { font-family: var(--font-head), serif; font-weight: 700; font-size: 1.2rem; color: var(--brown-dark); }
+.lsw-panel { margin-top: 12px; }
+.lsw-panel + .lsw-panel { margin-top: 22px; }
+.lsw-boxhead { display: flex; align-items: baseline; gap: 4px 14px; flex-wrap: wrap; padding: 11px 14px; background: var(--ink-bg); }
+.lsw-boxhead.out { background: var(--red); }
+:root .lsw-panel:has(> .lsw-boxhead.out) { border-color: var(--red); }
+.lsw-boxhead h3 { font-family: var(--font-display), serif; font-weight: 400; font-size: 1.05rem; letter-spacing: 0.08em; text-transform: uppercase; color: #f3e9d2; margin: 0; }
+.lsw-boxhead span { font-size: 0.78rem; color: #f3e9d2; opacity: 0.9; }
+.lsw-lg-head { display: grid; grid-template-columns: minmax(0,320px) 46px minmax(0,1fr) auto; column-gap: 14px; align-items: center; min-height: 40px; padding: 5px 12px; background: var(--brown-mid); }
+.lsw-lg-head .diff-slot { width: auto; }
+.lsw-lg-name { font-family: var(--font-head), serif; font-weight: 700; font-size: 0.9rem; color: var(--cream); min-width: 0; overflow-wrap: anywhere; }
+.lsw-lg-note, .lsw-lg-act { font-size: 0.7rem; color: var(--parchment); }
 .lsw-league { border-top: 1px solid var(--brown-mid); }
 .lsw-league:first-child { border-top: none; }
 .lsw-cands { max-height: 360px; overflow-y: auto; border-top: 1px dashed rgba(var(--tint),0.1); }
@@ -552,6 +567,9 @@ footer a:hover { color: var(--gold); }
   .lc-opt-team { width: 28px; }
   .lc-opt-mu { width: 58px; gap: 0 6px; }
   .lc-opt-rank { width: 40px; }
+  .lsw-lg-head { grid-template-columns: minmax(0,1fr) 46px 80px; column-gap: 8px; }
+  .lsw-lg-act { text-align: right; }
+  .lsw-lg-note { grid-column: 1 / -1; grid-row: 2; }
   .lsw-cand { grid-template-columns: 10px 50px minmax(0,1fr) 22px 28px 58px 30px 30px; column-gap: 5px; }
   .lsw-mu { gap: 0 6px; }
   .lsw-cand.hdr, .lc-opt.hdr { letter-spacing: 0; font-size: 0.6rem; }
@@ -1070,7 +1088,7 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 <script src="/app/waivers.js?v=20261215"></script>
 <script src="/app/claims.js?v=20261215"></script>
 <script src="/app/ir-swap.js?v=20261216"></script>
-<script src="/app/lineups.js?v=20261216d"></script>
+<script src="/app/lineups.js?v=20261216e"></script>
 <script src="/app/ranks-grid.js?v=20261216b"></script>
 <script src="/app/roi.js?v=20261209d"></script>
 <script src="/app/guide.js?v=20261216"></script>

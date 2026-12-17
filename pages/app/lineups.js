@@ -2224,6 +2224,19 @@ function lswCandRow(t, c, chosen) {
   </div>`;
 }
 
+// One league's title row, both boxes: league · slot · status · action, in fixed
+// columns so every league lines up whatever its name's length.
+function lswLeagueHead(fix, slot, state, note, btn) {
+  const status = state === 'ok' ? '<span style="color:var(--c-green);">✓ applied</span>'
+    : state === 'fail' ? '<span style="color:var(--c-red);">✗ failed</span>' : esc(note);
+  return `<div class="lsw-lg-head">
+      <span class="lsw-lg-name">${esc(fix.leagueName)}</span>
+      <span class="diff-slot">${luSlotChip(slot)}</span>
+      <span class="lsw-lg-note">${status}</span>
+      <span class="lsw-lg-act">${luReadOnly(fix) ? `set it in ${luPlatform(fix)}` : btn}</span>
+    </div>`;
+}
+
 function lswLeagueBlock(t) {
   const fix    = t.fix;
   const pc     = luPtsCtx(fix);
@@ -2232,19 +2245,9 @@ function lswLeagueBlock(t) {
   const state  = LSW.done[t.leagueId];
   const applied = state === 'ok';
 
-  const head = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 12px;background:var(--brown-mid);">
-      <span style="font-family:var(--font-head),serif;font-weight:700;font-size:0.9rem;color:var(--cream);">${esc(fix.leagueName)}</span>
-      ${luReadOnly(fix) ? `<span style="font-family:var(--font-display),serif;font-size:0.62rem;letter-spacing:0.1em;color:var(--gold-light);">${luPlatform(fix)}</span>` : ''}
-      <span class="diff-slot" style="flex:0 0 auto;">${luSlotChip(t.slot)}</span>
-      ${!applied && !pick && cands.length ? `<span style="font-size:0.65rem;color:var(--parchment);">${cands.length} on the bench — pick one</span>` : ''}
-      ${state === 'ok'   ? `<span style="font-size:0.65rem;color:var(--c-green);">✓ applied</span>` : ''}
-      ${state === 'fail' ? `<span style="font-size:0.65rem;color:var(--c-red);">✗ failed</span>` : ''}
-      <span style="margin-left:auto;display:flex;gap:8px;align-items:center;">
-        ${luReadOnly(fix)
-          ? `<span style="font-size:0.65rem;color:var(--parchment);">set it in ${luPlatform(fix)}</span>`
-          : lswPending(t) ? `<button class="setup-btn" onclick="lswApplySingle(${t.idx},${t.slotIdx})">Apply</button>` : ''}
-      </span>
-    </div>`;
+  const head = lswLeagueHead(fix, t.slot, state,
+    !pick && cands.length ? `${cands.length} on the bench — pick one` : '',
+    lswPending(t) ? `<button class="setup-btn" onclick="lswApplySingle(${t.idx},${t.slotIdx})">Apply</button>` : '');
 
   if (applied) {
     // Post-write, fix.starters already holds the result, so the plan can't be
@@ -2329,26 +2332,21 @@ function lswDraw() {
                  bRows.length ? `on the bench in ${bRows.length}` : ''].filter(Boolean).join(' · ')
               || (doneCount ? `✓ swapped out of ${doneCount} lineup${doneCount === 1 ? '' : 's'}` : 'Not on any of your rosters');
 
-  panel.innerHTML = `<div class="lsw-panel">
-    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--brown-mid);">
-      <span style="font-family:var(--font-head),serif;font-size:1rem;color:var(--cream);">${esc(luPlayerName(LSW.pid))}</span>
-      <span style="font-size:0.68rem;color:var(--brown-light);">${esc(luNormPos(p.position) || '')}${p.team ? ' · ' + esc(p.team) : ''}</span>
+  panel.innerHTML = `<div class="lsw-who">
+      <span class="lsw-who-name">${esc(luPlayerName(LSW.pid))}</span>
+      <span style="font-size:0.75rem;color:var(--brown-light);">${esc(luNormPos(p.position) || '')}${p.team ? ' · ' + esc(p.team) : ''}</span>
       ${injuryBadge(p.injury_status)}
       ${luGameBits(LSW.pid)}
-      <span style="font-size:0.7rem;color:var(--gold-light);">${where}</span>
+      <span style="font-size:0.75rem;color:var(--gold);">${where}</span>
       <button class="ghost-btn" style="font-size:0.64rem;margin-left:auto;" onclick="lswClear()">✕ ${rows.length || bRows.length ? 'Clear' : 'Done'}</button>
     </div>
-    ${rows.length ? lswStarterSectionHtml(rows) : ''}
-    ${bRows.length ? lswBenchSectionHtml(bRows) : ''}
-  </div>`;
+    ${rows.length ? `<div class="lsw-panel">${lswStarterSectionHtml(rows)}</div>` : ''}
+    ${bRows.length ? `<div class="lsw-panel">${lswBenchSectionHtml(bRows)}</div>` : ''}`;
 }
 
-// Section title strip shared by the two halves of the panel.
-function lswSectionHead(title, sub) {
-  return `<div style="padding:8px 12px 0;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;border-top:1px solid var(--brown-mid);">
-    <span style="font-family:var(--font-display),serif;font-size:0.68rem;letter-spacing:0.12em;text-transform:uppercase;color:var(--gold);">${title}</span>
-    <span style="font-size:0.62rem;color:var(--brown-light);">${sub}</span>
-  </div>`;
+// Title band of one box: red = take him out, green = put him in.
+function lswSectionHead(cls, title, sub) {
+  return `<div class="lsw-boxhead ${cls}"><h3>${title}</h3><span>${sub}</span></div>`;
 }
 
 function lswStarterSectionHtml(rows) {
@@ -2359,7 +2357,7 @@ function lswStarterSectionHtml(rows) {
   // by fill (the page's own :hover look), not by border colour.
   const modeBtn = (m, label, on, why) =>
     `<button class="setup-btn lsw-mode${LSW.mode === m ? ' on' : ''}" ${on ? '' : `disabled title="${esc(why)}"`} onclick="lswSetMode('${m}')">${label}</button>`;
-  return `${lswSectionHead(`Starting — replace him`, `${rows.length} league${rows.length === 1 ? '' : 's'}${writable !== rows.length ? ` (${rows.length - writable} ESPN, read-only)` : ''}`)}
+  return `${lswSectionHead('out', 'Starting — replace him', `${rows.length} league${rows.length === 1 ? '' : 's'}${writable !== rows.length ? ` (${rows.length - writable} ESPN, read-only)` : ''}`)}
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;">
       ${modeBtn('ranks',  '⚡ Best ranked in all',     luHaveRankings(), 'Upload a ranking sheet first')}
       ${modeBtn('proj',   '⚡ Best projected in all',  luHaveProj(),     'No projections for this week')}
@@ -2526,7 +2524,7 @@ function lswBenchSectionHtml(bRows) {
     ? `<div style="padding:6px 12px 10px;font-size:0.64rem;color:var(--brown-light);border-top:1px solid var(--brown-mid);"><b style="color:var(--c-amber);">Can't start him in ${blocked.length}:</b> ${blocked.map(t =>
         `${esc(t.fix.leagueName)} <span style="opacity:0.75;">(${esc(luBenchWhyNot(t.fix, LSW.pid))})</span>`).join(' · ')}</div>`
     : '';
-  return `${lswSectionHead('On your bench — start him', `${bRows.length} league${bRows.length === 1 ? '' : 's'} · pick who he starts over`)}
+  return `${lswSectionHead('in', 'On your bench — start him', `${bRows.length} league${bRows.length === 1 ? '' : 's'} · pick who he starts over`)}
     ${withOpts.length ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;">
       ${modeBtn('ranks',  '⚡ Over weakest by ranks',      luHaveRankings(), 'Upload a ranking sheet first')}
       ${modeBtn('proj',   '⚡ Over weakest by projections', luHaveProj(),     'No projections for this week')}
@@ -2544,17 +2542,9 @@ function lswBenchLeagueBlock(t) {
   const pc    = luPtsCtx(fix);
   const state = LSW.bDone[t.leagueId];
   const pick  = LSW.bPicks[t.leagueId];
-  const head = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 12px;background:var(--brown-mid);">
-      <span style="font-family:var(--font-head),serif;font-weight:700;font-size:0.9rem;color:var(--cream);">${esc(fix.leagueName)}</span>
-      ${luReadOnly(fix) ? `<span style="font-family:var(--font-display),serif;font-size:0.62rem;letter-spacing:0.1em;color:var(--gold-light);">${luPlatform(fix)}</span>` : ''}
-      <span class="diff-slot" style="flex:0 0 auto;">${luSlotChip('BN')}</span>
-      ${state === 'ok'   ? `<span style="font-size:0.65rem;color:var(--c-green);">✓ applied</span>` : ''}
-      ${state === 'fail' ? `<span style="font-size:0.65rem;color:var(--c-red);">✗ failed</span>` : ''}
-      <span style="margin-left:auto;display:flex;gap:8px;align-items:center;">
-        ${luReadOnly(fix) ? `<span style="font-size:0.65rem;color:var(--parchment);">set it in ${luPlatform(fix)}</span>`
-          : lswBenchPending(t) ? `<button class="setup-btn" onclick="lswBenchApplySingle(${t.idx})">Apply</button>` : ''}
-      </span>
-    </div>`;
+  const head = lswLeagueHead(fix, 'BN', state,
+    !pick && t.opts ? `could start over ${t.opts.length} starter${t.opts.length === 1 ? '' : 's'}` : '',
+    lswBenchPending(t) ? `<button class="setup-btn" onclick="lswBenchApplySingle(${t.idx})">Apply</button>` : '');
 
   if (state === 'ok') {
     return `<div class="lsw-league">${head}
@@ -2581,7 +2571,7 @@ function lswBenchLeagueBlock(t) {
 
   const btn = label => `<div style="padding:6px 12px 8px;"><button class="ghost-btn" style="font-size:0.64rem;" onclick="lswBenchToggle('${t.leagueId}')">${label}</button></div>`;
   if (!LSW.bOpen.has(t.leagueId)) {
-    return `<div class="lsw-league">${head}${chosenRow || `<div style="padding:6px 12px;font-size:0.68rem;color:var(--brown-light);">He could start over ${opts.length} starter${opts.length === 1 ? '' : 's'} here.</div>`}
+    return `<div class="lsw-league">${head}${chosenRow}
       ${btn(chosen ? 'Choose someone else…' : 'Choose who he replaces…')}
     </div>`;
   }
