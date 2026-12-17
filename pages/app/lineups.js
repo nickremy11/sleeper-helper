@@ -1477,25 +1477,55 @@ function luOptHead(titleHtml) {
 // Returns [{slotIdx, out, slot, plan}] — `slotIdx` holds `out`, the starter who
 // goes to the bench; `plan.moves` is what gets written.
 function luBenchOptions(fix, pid) {
+  return luBenchBlock(fix, pid) ? [] : luBenchPlans(fix, pid).filter(o => !o.ir?.why);
+}
+
+// You asked about HIM, so IR and an Out-type status don't rule him out here the way
+// they do in every other list. On IR, each option carries `ir`: the irCheck of the
+// lineup it would set (who can take his spot depends on who is left starting).
+function luBenchPlans(fix, pid) {
   pid = String(pid);
   if ((fix.starters || []).map(String).includes(pid)) return [];
-  const out = [];
+  const onIr = luOnIr(fix, pid), out = [];
   fix.rosterPositions.forEach((slot, j) => {
     const cur = String(fix.starters[j] || '0');
-    const plan = lswCandidates(fix, j).find(c => c.pid === pid);
-    if (plan) out.push({ slotIdx: j, out: cur, slot, plan });
+    const plan = lswCandidates(fix, j, pid).find(c => c.pid === pid);
+    if (!plan) return;
+    const o = { slotIdx: j, out: cur, slot, plan };
+    if (onIr) {
+      const next = fix.starters.map(String);
+      plan.moves.forEach(([k, p]) => { next[k] = String(p); });
+      o.ir = luIrSuspect(fix, next);
+    }
+    out.push(o);
   });
   return out;
+}
+
+// What stops him starting anywhere in this league; '' = nothing.
+function luBenchBlock(fix, pid) {
+  pid = String(pid);
+  const st = S.players[pid]?.injury_status;
+  if (luLocked(pid)) return 'his game has started';
+  // Sleeper is slow to clear a status, so a projected or ranked player may well play.
+  if (luBadInj(st) && !(luPlayerPts(pid, luPtsCtx(fix)) > 0) && !luRankInfo(pid)) return `listed ${st}, with no projection or ranking this week`;
+  if (luOnIr(fix, pid)) return luIrStuck(fix, pid);
+  if ((fix.excluded || new Set()).has(pid)) return `on your taxi squad, so activate him in ${luReadOnly(fix) ? luPlatform(fix) : 'Sleeper'} first`;
+  return '';
 }
 
 // Why a rostered bench player has nothing to offer — said once per league so an
 // empty list never reads as a bug.
 function luBenchWhyNot(fix, pid) {
-  const p = S.players[pid];
-  if ((fix.excluded || new Set()).has(String(pid))) return 'on IR / taxi';
-  if (p && luBadInj(p.injury_status)) return 'listed ' + p.injury_status;
-  if (luLocked(pid)) return 'his game has started';
-  return 'no unlocked slot he is eligible for';
+  return luBenchBlock(fix, pid)
+    || (luBenchPlans(fix, pid).length ? 'on IR, and everyone who could take his IR spot would still be in your lineup'
+      : 'no unlocked slot he is eligible for');
+}
+
+// Said wherever he's offered despite a status that usually means he won't play.
+function luStatusWarn(pid) {
+  const st = S.players[pid]?.injury_status;
+  return luBadInj(st) ? `Sleeper still lists him as ${st}. Check he's been activated before you start him.` : '';
 }
 
 function luSlotOptionsHtml(fix, idx, slotIdx) {
@@ -1644,7 +1674,12 @@ async function luPutStarters(fix, prop) {
   let answer = fix._ir || null, chk = null;
   fix._ir = null; fix._irNote = null;
   const offer = async () => {
-    chk = chk || await luIrFresh(fix, prop).catch(() => null);
+    const must = luIrSuspect(fix, prop)?.bring.length;   // starts someone on IR
+    chk = chk || await luIrFresh(fix, prop).catch(() => {
+      if (must) throw new Error('Your roster didn’t load, so nothing was changed');
+      return null;
+    });
+    if (chk?.bring.length && chk.why) throw new Error(luIrWhy(fix, chk));
     if (!chk || chk.why) return;                     // nothing wrong, or nothing to offer
     const ans = await luIrAsk([{ fix, chk }]);
     if (!ans) throw new Error('Cancelled: nothing was changed');
@@ -1654,6 +1689,10 @@ async function luPutStarters(fix, prop) {
   // IR move did go through.
   const write = async () => {
     if (answer?.moves) await luIrApply(fix, answer.moves, prop);
+    else {
+      const on = luIrSuspect(fix, prop)?.bring || [];
+      if (on.length) throw new Error(`${on.map(luPlayerName).join(', ')} stayed on IR, so nothing was changed`);
+    }
     try { return await setLineup(fix.leagueId, fix.rosterId, LU.week, prop); }
     catch (e) {
       const moved = luIrNote(fix);
@@ -1882,7 +1921,8 @@ function lswTargets() {
 // Returns [{pid, pts, rankKey, ranked, via, moves}] where `moves` is the full list
 // of [slotIndex, playerId] placements to write, and `via` names the promoted
 // starter (null for a direct swap).
-function lswCandidates(fix, slotIdx) {
+// `ask` = a player to consider even on IR or listed Out (luBenchPlans checks those itself).
+function lswCandidates(fix, slotIdx, ask = null) {
   const slots = fix.rosterPositions;
   const elig  = luSlotElig(slots[slotIdx]);
   if (!elig) return [];
@@ -1894,9 +1934,9 @@ function lswCandidates(fix, slotIdx) {
   const kind = luSlotKind(slots[slotIdx]);
 
   const benchFor = eligList => (fix.players || []).map(String).filter(pid => {
-    if (starting.has(pid) || excluded.has(pid)) return false;
+    if (starting.has(pid) || (excluded.has(pid) && pid !== ask)) return false;
     const p = S.players[pid];
-    if (!p || luBadInj(p.injury_status)) return false;
+    if (!p || (luBadInj(p.injury_status) && pid !== ask)) return false;
     if (luLocked(pid)) return false;              // his game has started — can't be started now
     return luFits(eligList, pid, fix);
   });
@@ -2483,15 +2523,16 @@ async function lswBenchApplyAll() {
   if (!targets.length) return;
   const irList = targets.map(t => ({ fix: t.fix, lineup: [...t.fix.starters.filter(p => String(p) !== String(LSW.bPicks[t.leagueId])), LSW.pid] }));
   if (!await luIrPrepare(irList)) { LSW.bMsg = 'Cancelled: nothing was changed'; LSW.bMsgColor = 'var(--c-amber)'; lswDraw(); return; }
-  let done = 0, fail = 0;
+  let done = 0, fail = 0, skip = 0;
   for (const t of targets) {
+    if (t.fix._ir && !t.fix._ir.moves && luOnIr(t.fix, LSW.pid)) { skip++; continue; }   // unticked in the IR question
     LSW.bMsg = `Applying ${done + fail + 1}/${targets.length}…`;
     LSW.bMsgColor = 'var(--brown-light)';
     lswDraw();
     if (await lswBenchApplyOne(t.idx)) done++; else fail++;
   }
   luIrDone(irList);
-  LSW.bMsg = `Started him in ${done} lineup${done === 1 ? '' : 's'}${fail ? `, ${fail} failed` : ''}${irList.map(x => luIrNote(x.fix)).join('')}`;
+  LSW.bMsg = `Started him in ${done} lineup${done === 1 ? '' : 's'}${fail ? `, ${fail} failed` : ''}${skip ? `, ${skip} skipped` : ''}${irList.map(x => luIrNote(x.fix)).join('')}`;
   LSW.bMsgColor = fail ? 'var(--c-amber)' : 'var(--c-green)';
   lswDraw();
   luRefreshCardsInPlace();
@@ -2520,10 +2561,13 @@ function lswBenchSectionHtml(bRows) {
   const pickCount = withOpts.filter(lswBenchPending).length;
   const modeBtn = (m, label, on, why) =>
     `<button class="setup-btn lsw-mode${LSW.bMode === m ? ' on' : ''}" ${on ? '' : `disabled title="${esc(why)}"`} onclick="lswBenchSetMode('${m}')">${label}</button>`;
+  const byWhy = new Map();
+  blocked.forEach(t => { const w = luBenchWhyNot(t.fix, LSW.pid); byWhy.set(w, [...(byWhy.get(w) || []), t.fix.leagueName]); });
   const blockedHtml = blocked.length
-    ? `<div style="padding:6px 12px 10px;font-size:0.64rem;color:var(--brown-light);border-top:1px solid var(--brown-mid);"><b style="color:var(--c-amber);">Can't start him in ${blocked.length}:</b> ${blocked.map(t =>
-        `${esc(t.fix.leagueName)} <span style="opacity:0.75;">(${esc(luBenchWhyNot(t.fix, LSW.pid))})</span>`).join(' · ')}</div>`
+    ? `<div class="lsw-blocked"><b>Can't start him in ${blocked.length} league${blocked.length === 1 ? '' : 's'}</b>${[...byWhy].map(([w, names]) =>
+        `<div><span>${esc(w[0].toUpperCase() + w.slice(1))}:</span> ${names.map(esc).join(' · ')}</div>`).join('')}</div>`
     : '';
+  const warn = withOpts.length ? luStatusWarn(LSW.pid) : '';
   return `${lswSectionHead('in', 'On your bench — start him', `${bRows.length} league${bRows.length === 1 ? '' : 's'} · pick who he starts over`)}
     ${withOpts.length ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;">
       ${modeBtn('ranks',  '⚡ Over weakest by ranks',      luHaveRankings(), 'Upload a ranking sheet first')}
@@ -2532,6 +2576,7 @@ function lswBenchSectionHtml(bRows) {
       ${canWrite && pickCount ? `<button class="setup-btn" onclick="lswBenchApplyAll()">✓ Apply ${pickCount} lineup${pickCount === 1 ? '' : 's'}</button>` : ''}
       ${!canWrite ? `<span style="font-size:0.6rem;color:var(--brown-light);">add a Sleeper token to write lineups</span>` : ''}
     </div>` : ''}
+    ${warn ? `<div class="lsw-warn">⚠ ${esc(warn)}</div>` : ''}
     ${LSW.bMsg ? `<div style="padding:0 12px 8px;font-size:0.68rem;color:${LSW.bMsgColor};">${esc(LSW.bMsg)}</div>` : ''}
     <div>${withOpts.map(lswBenchLeagueBlock).join('')}</div>
     ${blockedHtml}`;
@@ -2542,8 +2587,10 @@ function lswBenchLeagueBlock(t) {
   const pc    = luPtsCtx(fix);
   const state = LSW.bDone[t.leagueId];
   const pick  = LSW.bPicks[t.leagueId];
-  const head = lswLeagueHead(fix, 'BN', state,
-    !pick && t.opts ? `could start over ${t.opts.length} starter${t.opts.length === 1 ? '' : 's'}` : '',
+  const onIr  = luOnIr(fix, LSW.pid);
+  const room  = onIr && t.opts ? luIrRoom((t.opts.find(o => o.out === String(pick)) || t.opts[0]).ir) : '';
+  const head = lswLeagueHead(fix, onIr ? 'IR' : 'BN', state,
+    [!pick && t.opts ? `could start over ${t.opts.length} starter${t.opts.length === 1 ? '' : 's'}` : '', room].filter(Boolean).join(' · '),
     lswBenchPending(t) ? `<button class="setup-btn" onclick="lswBenchApplySingle(${t.idx})">Apply</button>` : '');
 
   if (state === 'ok') {
@@ -3075,7 +3122,7 @@ async function luLoadEspnLineup(lg, week) {
     }
   }
 
-  const players = [], inSlot = [], espnIdToPid = {};
+  const players = [], inSlot = [], espnIdToPid = {}, espnIr = new Set();
   // What each player has actually scored this week. Same shape as Sleeper's
   // players_points, read off the stat line mRoster already carries — statSourceId
   // 0 is REAL (1 is the projection luEspnProjLine reads), and appliedTotal is
@@ -3092,6 +3139,7 @@ async function luLoadEspnLineup(lg, week) {
       st.statSourceId === 0 && Number(st.scoringPeriodId) === Number(week) && typeof st.appliedTotal === 'number');
     if (act) weekPts[String(pid)] = act.appliedTotal;
     const slot = ESPN_SLOT[e.lineupSlotId];
+    if (slot === 'IR') espnIr.add(String(pid));
     if (slot && slot !== 'BN' && slot !== 'IR') inSlot.push({ slot, pid: String(pid) });
   }
 
@@ -3138,6 +3186,7 @@ async function luLoadEspnLineup(lg, week) {
     _redraft: true,            // ESPN has no dynasty concept here
     _pts: Object.keys(weekPts).length ? weekPts : null,
     _espnProj: espnProj,
+    _espnIr: espnIr,
     _espn: true,               // read-only: never written back, never bulk-applied
   };
 }

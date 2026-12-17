@@ -6,7 +6,7 @@ const I = require('../pages/app/ir-swap.js');
 // 4 active spots, 1 IR. Player ids say their status.
 const league = (st = {}) => ({ roster_positions: ['QB', 'RB', 'BN', 'BN', 'IR'], settings: { reserve_slots: 1, reserve_allow_out: 1, ...st } });
 const status = { q: 'Questionable', ok: '', out: 'Out', ir: 'IR', dbt: 'Doubtful' };
-const run = (o = {}) => I.irCheck({ league: o.league || league(), lineup: o.lineup || ['qb', 'rb'], locked: o.locked || (() => false),
+const run = (o = {}) => I.irCheck({ league: o.league || league(), lineup: o.lineup || ['qb', 'rb'], locked: o.locked || (() => false), bring: o.bring,
   statusOf: p => p === 'ghost' ? undefined : status[p.split('_')[0]] ?? '',
   roster: { players: ['qb', 'rb', 'ok_1', 'out_1', 'q_ir'], reserve: ['q_ir'], taxi: null, ...o.roster } });
 
@@ -55,6 +55,29 @@ test('two to fix: different players, others on IR kept', () => {
   assert.equal(c.need, 2);
   assert.deepEqual(I.irNewReserve(c, ['q_ir', 'ir_keep', 'ok_ir'], [{ off: 'q_ir', on: 'ir_2' }, { off: 'ok_ir', on: 'out_1' }]), ['ir_keep', 'ir_2', 'out_1']);
   assert.throws(() => I.irNewReserve(c, [], [{ off: 'q_ir', on: 'ir_2' }, { off: 'ok_ir', on: 'ir_2' }]), /same player/);
+});
+
+test('starting someone on IR: he comes off whatever his status, with the same rules', () => {
+  const r = { reserve: ['ir_x'], players: ['qb', 'rb', 'ok_1', 'out_1', 'ir_x'] };
+  assert.equal(run({ roster: r }), null);                                     // left alone otherwise
+  const c = run({ roster: r, bring: ['ir_x'], lineup: ['qb', 'ir_x'] });
+  assert.deepEqual([c.off, c.on, c.need, c.why, c.bring], [['ir_x'], ['out_1'], 1, '', ['ir_x']]);
+  assert.deepEqual(I.irNewReserve(c, ['ir_x'], [{ off: 'ir_x', on: 'out_1' }]), ['out_1']);
+  assert.match(run({ roster: { ...r, players: ['qb', 'rb', 'ok_1', 'ok_2', 'ir_x'] }, bring: ['ir_x'] }).why, /nobody on your active roster/);
+  assert.equal(run({ roster: { ...r, players: ['qb', 'rb', 'ok_1', 'ir_x'] }, bring: ['ir_x'] }).open, 1);
+  assert.deepEqual(run({ roster: r, bring: ['rb'] }), null);                  // not on IR
+});
+
+test('pending claims that need the open spot', () => {
+  const roster = { reserve: ['r1'], taxi: ['t1'] };
+  const w = I.irSpotClaims([{ adds: { a: 1 }, drops: null }, { adds: { b: 1 }, drops: { x: 1 } }, { adds: { c: 1 }, drops: { r1: 1 } }], roster);
+  assert.deepEqual(w, ['a', 'c']);
+  assert.deepEqual(I.irSpotClaims(null, roster), []);
+  const off = { off: 'q', on: '' };
+  assert.ok(I.irSqueezes({ open: 1 }, [off], ['a']));
+  assert.ok(!I.irSqueezes({ open: 2 }, [off], ['a']));
+  assert.ok(!I.irSqueezes({ open: 1 }, [{ off: 'q', on: 'z' }], ['a']));
+  assert.ok(!I.irSqueezes({ open: 1 }, [off], []));
 });
 
 test('the request', () => {
