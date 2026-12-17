@@ -1295,6 +1295,23 @@ function luSlotChip(slot) {
 
 // Render the slot rows for a card. mode 'current' shows live starters with proj
 // points; mode 'diff' shows each change inline (strikethrough → replacement).
+// Pos rank · Flex rank, the same two columns on the lineup cards and in every swap list.
+// Only with a sheet loaded: without one every row would carry two empty columns.
+// Flex rank is genuinely absent for QB/K/DEF (the sheet's FLEX block doesn't list
+// them), so a blank there is correct rather than missing data.
+function luRankCells(pid, pc) {
+  if (!luHaveRankings()) return '';
+  const ri  = luRankInfo(pid, pc);
+  const pos = luNormPos(S.players[pid]?.position) || '';
+  const pr  = ri?.posRank  ? pos + ri.posRank : '–';
+  const fr  = ri?.flexRank ? 'F' + ri.flexRank : '';
+  return `<span class="diff-rank${ri?.posRank ? '' : ' diff-none'}" title="Position rank on the sheet">${esc(pr)}</span>`
+       + `<span class="diff-rank diff-flex" title="${luUseTep(pc) ? 'TEP flex rank on the sheet (this league scores TE premium)' : 'Flex rank on the sheet'}">${esc(fr)}</span>`;
+}
+function luRankHeads() {
+  return luHaveRankings() ? '<span class="diff-rank">Pos rank</span><span class="diff-rank diff-flex">Flex rank</span>' : '';
+}
+
 function luBodyRows(fix, mode) {
   const idx  = LU.lineups.indexOf(fix);
   const pc   = luPtsCtx(fix);
@@ -1315,20 +1332,7 @@ function luBodyRows(fix, mode) {
     return `<span class="diff-ppg" title="Season PPG in this league's scoring — ${v.toFixed(1)} over ${gp} game${gp === 1 ? '' : 's'} played">${v.toFixed(1)}</span>`;
   };
 
-  // Sheet ranks, between the matchup and the PPG. Rendered only when a sheet
-  // is loaded — with no sheet every row would carry two empty columns.
-  // Flex rank is genuinely absent for QB/K/DEF (the sheet's FLEX block doesn't
-  // list them), so a blank there is correct rather than missing data.
   const haveRanks = luHaveRankings();
-  const rankCells = pid => {
-    if (!haveRanks) return '';
-    const ri  = luRankInfo(pid, pc);
-    const pos = luNormPos(S.players[pid]?.position) || '';
-    const pr  = ri?.posRank  ? pos + ri.posRank : '–';
-    const fr  = ri?.flexRank ? 'F' + ri.flexRank : '';
-    return `<span class="diff-rank${ri?.posRank ? '' : ' diff-none'}" title="Position rank on the sheet">${esc(pr)}</span>`
-         + `<span class="diff-rank diff-flex" title="${luUseTep(pc) ? 'TEP flex rank on the sheet (this league scores TE premium)' : 'Flex rank on the sheet'}">${esc(fr)}</span>`;
-  };
 
   // One grid for the header and every row (.lc-row): Slot · Player · Team · Matchup ·
   // Pos rank · Flex rank · PPG · Proj · caret. The rank columns exist only with a sheet.
@@ -1337,12 +1341,12 @@ function luBodyRows(fix, mode) {
     const team = LU_ESPN_TEAM[pid] || S.players[pid]?.team || '';
     return `<span class="lc-team">${esc(team)}</span>
       <span class="lc-mu">${luGameBits(pid, fix)}</span>
-      ${rankCells(pid)}
+      ${luRankCells(pid, pc)}
       ${ppgCell(pid)}`;
   };
   const head = `<div class="${cls} lc-hdr">
       <span>Slot</span><span class="lc-nm">Player</span><span class="lc-team">Team</span><span class="lc-mu">Matchup</span>
-      ${haveRanks ? '<span class="diff-rank">Pos rank</span><span class="diff-rank diff-flex">Flex rank</span>' : ''}
+      ${luRankHeads()}
       <span class="diff-ppg" title="Season-to-date PPG in this league's scoring">PPG</span><span class="diff-pts">Proj</span><span class="diff-caret"></span>
     </div>`;
 
@@ -1434,23 +1438,22 @@ function luToggleSlot(idx, slotIdx) {
   if (body) body.innerHTML = luBodyRows(fix, fix._shown ? 'diff' : 'current');
 }
 
-// One option row — sheet Rank · Pos · Team · Matchup · season PPG · projection — shared by
+// One option row — Pos · Team · Matchup · Pos rank · Flex rank · season PPG · projection — shared by
 // the slot-options panel, the Injury Swap's bench section and the ranks grid's
 // swap chooser, so a player reads identically wherever he is offered.
-// opts: {landSlot, mixed, cls, tag, via, action, attrs}
+// opts: {cls, tag, via, action, attrs}
 function luOptRow(fix, pid, opts = {}) {
   const pc   = luPtsCtx(fix);
   const p    = S.players[pid] || {};
   const ppg  = playerSeasonPpg(pid, pc.scoring);
   const gp   = ppg === null ? 0 : playerSeasonGp(pid);
   const inj  = injuryBadge(p.injury_status);
-  const lbl  = lswRankLabel(pid, opts.landSlot, !!opts.mixed, pc);
-  return `<div class="lc-opt${opts.cls || ''}"${opts.attrs || ''}>
+  return `<div class="lc-opt${luHaveRankings() ? ' ranks' : ''}${opts.cls || ''}"${opts.attrs || ''}>
       <span class="lc-opt-name">${opts.tag || ''}${esc(luPlayerName(pid))}${inj ? ' ' + inj : ''}${opts.via || ''}</span>
-      <span class="lc-opt-rank" style="${lbl ? '' : 'color:var(--brown-mid);'}">${lbl ? esc(lbl) : '—'}</span>
       <span class="lc-opt-pos">${esc(luNormPos(p.position) || '')}</span>
       <span class="lc-opt-team">${esc(p.team || '')}</span>
       <span class="lc-opt-mu">${luGameBits(pid, fix)}</span>
+      ${luRankCells(pid, pc)}
       <span class="lc-opt-num" style="color:var(--parchment);"${ppg === null ? '' : ` title="${ppg.toFixed(1)} over ${gp} game${gp === 1 ? '' : 's'} played"`}>${ppg === null ? '–' : ppg.toFixed(1)}</span>
       <span class="lc-opt-num" style="color:var(--gold-light);">${luHaveProj() ? luPlayerPts(pid, pc).toFixed(1) : '–'}</span>
       <span class="lc-opt-act">${opts.action || ''}</span>
@@ -1458,12 +1461,12 @@ function luOptRow(fix, pid, opts = {}) {
 }
 
 function luOptHead(titleHtml) {
-  return `<div class="lc-opt hdr">
+  return `<div class="lc-opt hdr${luHaveRankings() ? ' ranks' : ''}">
       <span class="lc-opt-name">${titleHtml}</span>
-      <span class="lc-opt-rank">Rank</span>
       <span class="lc-opt-pos">Pos</span>
       <span class="lc-opt-team">Team</span>
       <span class="lc-opt-mu">Matchup</span>
+      ${luRankHeads()}
       <span class="lc-opt-num" title="Season-to-date PPG in this league's scoring">PPG</span>
       <span class="lc-opt-num">Proj</span>
       <span class="lc-opt-act"></span>
@@ -1542,13 +1545,12 @@ function luSlotOptionsHtml(fix, idx, slotIdx) {
   }
 
   const canSwap  = luCanWrite() && !luReadOnly(fix);
-  const row  = (pid, opts) => luOptRow(fix, pid, { landSlot: slot, ...opts });
+  const row  = (pid, opts) => luOptRow(fix, pid, opts);
   const head = luOptHead(esc(slot) + ' — options');
 
   const curRow = cur === '0' ? '' : row(cur, { cls: ' cur', tag: '<span style="color:var(--c-green);">▸ </span>' });
 
   const list = cands.map(c => {
-    const landSlot = fix.rosterPositions[c.moves[c.moves.length - 1][0]];
     // A promotion moves two slots, so say which — otherwise an RB appearing as a
     // replacement for a TE reads as a bug rather than as the flex shuffle it is.
     const via = c.via
@@ -1557,7 +1559,7 @@ function luSlotOptionsHtml(fix, idx, slotIdx) {
     const action = canSwap
       ? `<button class="ghost-btn" style="font-size:0.64rem;padding:2px 6px;" title="Start him in this slot" onclick="luSlotSwap(${idx},${slotIdx},'${c.pid}')">⇄ Start</button>`
       : '';
-    return row(c.pid, { via, action, landSlot, mixed: c.mixed });
+    return row(c.pid, { via, action });
   }).join('');
 
   // Why the numbers may not run in order, said once: the list is ordered by the
@@ -2240,10 +2242,6 @@ async function lswApplySingle(idx, slotIdx) {
 // ── render ──
 function lswCandRow(t, c, chosen) {
   const p    = S.players[c.pid] || {};
-  // Label him against the slot he'd actually land in — a promotion puts him in the
-  // vacated flex, so his FLEX rank is the honest one to show.
-  const land = t.fix.rosterPositions[c.moves[c.moves.length - 1][0]];
-  const lbl  = lswRankLabel(c.pid, land, c.mixed, luPtsCtx(t.fix));
   const inj  = injuryBadge(p.injury_status);
   const via  = c.via
     ? `<span style="display:block;font-size:0.6rem;color:var(--gold-light);">↳ ${esc(luPlayerName(c.via.pid))} moves ${esc(c.via.slot)} → ${esc(t.slot)}</span>`
@@ -2252,13 +2250,13 @@ function lswCandRow(t, c, chosen) {
   // has a header, so the number needs no inline unit.
   const ppg = playerSeasonPpg(c.pid, t.fix.scoringSettings || {});
   const gp  = ppg === null ? 0 : playerSeasonGp(c.pid);
-  return `<div class="lsw-cand${chosen ? ' chosen' : ''}" onclick="lswChoose('${t.leagueId}','${c.pid}')">
+  return `<div class="lsw-cand${luHaveRankings() ? ' ranks' : ''}${chosen ? ' chosen' : ''}" onclick="lswChoose('${t.leagueId}','${c.pid}')">
     <span style="color:var(--c-green);">${chosen ? '✓' : ''}</span>
-    <span class="lsw-rank${lbl ? '' : ' none'}">${lbl ? esc(lbl) : '—'}</span>
     <span class="lsw-name">${esc(luPlayerName(c.pid))}${inj ? ' ' + inj : ''}${via}</span>
-    <span class="lsw-pos">${esc(luNormPos(p.position) || '')}</span>
+    <span class="lsw-pos lsw-p">${esc(luNormPos(p.position) || '')}</span>
     <span class="lsw-pos">${esc(p.team || '')}</span>
     <span class="lsw-mu">${luGameBits(c.pid, t.fix)}</span>
+    ${luRankCells(c.pid, luPtsCtx(t.fix))}
     <span class="lsw-num" style="color:var(--parchment);"${ppg === null ? '' : ` title="${ppg.toFixed(1)} over ${gp} game${gp === 1 ? '' : 's'} played"`}>${ppg === null ? '–' : ppg.toFixed(1)}</span>
     <span class="lsw-num" style="color:var(--brown-light);">${luHaveProj() ? c.pts.toFixed(1) : '–'}</span>
   </div>`;
@@ -2335,13 +2333,13 @@ function lswLeagueBlock(t) {
   const btn = label => `<div style="padding:6px 12px 8px;"><button class="ghost-btn" style="font-size:0.64rem;" onclick="lswToggle('${t.leagueId}')">${label}</button></div>`;
   const list = LSW.open.has(t.leagueId)
     ? `<div class="lsw-cands">
-         <div class="lsw-cand hdr">
+         <div class="lsw-cand hdr${luHaveRankings() ? ' ranks' : ''}">
            <span></span>
-           <span class="lsw-rank-h">Rank</span>
-           <span>Player</span>
-           <span>Pos</span>
-           <span>Team</span>
+           <span class="lsw-name">Player</span>
+           <span class="lsw-pos lsw-p">Pos</span>
+           <span class="lsw-pos">Team</span>
            <span class="lsw-mu">Matchup</span>
+           ${luRankHeads()}
            <span class="lsw-num" title="Season-to-date PPG in this league's scoring">PPG</span>
            <span class="lsw-num">Proj</span>
          </div>
@@ -2625,20 +2623,18 @@ function lswBenchLeagueBlock(t) {
 
   // His own line first — the baseline every starter below is measured against —
   // then each starter he could replace, with that starter's numbers.
-  const me = luOptRow(fix, LSW.pid, { cls: ' cur', landSlot: luNormPos(S.players[LSW.pid]?.position),
+  const me = luOptRow(fix, LSW.pid, { cls: ' cur',
     tag: '<span style="color:var(--c-green);">▸ </span>' });
   const list = opts.map(o => {
     const landSlot = fix.rosterPositions[o.plan.moves[o.plan.moves.length - 1][0]];
-    const myLbl = lswRankLabel(LSW.pid, landSlot, false, pc);
     const sub = [
       `<span class="diff-slot" style="font-size:0.58rem;padding:0 4px;margin-right:4px;">${luSlotChip(o.slot)}</span>`,
     ].join('');
     const via = o.plan.via
-      ? `<span style="display:block;font-size:0.6rem;color:var(--gold-light);">↳ ${esc(luPlayerName(o.plan.via.pid))} moves ${esc(o.plan.via.slot)} → ${esc(o.slot)}, he takes ${esc(landSlot)}${myLbl ? ' as ' + esc(myLbl) : ''}</span>`
-      : (myLbl && luSlotKind(o.slot) !== 'dedicated' ? `<span style="display:block;font-size:0.6rem;color:var(--gold-light);">he'd be ${esc(myLbl)} here</span>` : '');
+      ? `<span style="display:block;font-size:0.6rem;color:var(--gold-light);">↳ ${esc(luPlayerName(o.plan.via.pid))} moves ${esc(o.plan.via.slot)} → ${esc(o.slot)}, he takes ${esc(landSlot)}</span>` : '';
     const sel = String(pick) === o.out;
     return luOptRow(fix, o.out, {
-      landSlot: o.slot, cls: sel ? ' lsw-pick on' : ' lsw-pick',
+      cls: sel ? ' lsw-pick on' : ' lsw-pick',
       tag: `<span style="color:var(--c-green);display:inline-block;width:14px;">${sel ? '✓' : ''}</span>${sub}`,
       via, attrs: ` onclick="lswBenchChoose('${t.leagueId}','${o.out}')"`,
     }).replace(esc(luPlayerName('0')), '<i style="color:var(--brown-light);">empty slot</i>');

@@ -428,11 +428,10 @@ function rgSwapHtml(fix, pid) {
     if (!cands.length) return empty(luLocked(pid)
       ? '🔒 His game has already started — this slot is locked.'
       : `Nobody on your bench is eligible for his ${esc(slot)} slot.`);
-    const cur = luOptRow(fix, pid, { cls: ' cur', landSlot: slot, tag: `<span style="color:var(--c-green);">▸ </span>` });
+    const cur = luOptRow(fix, pid, { cls: ' cur', tag: `<span style="color:var(--c-green);">▸ </span>` });
     const list = cands.map(c => {
-      const landSlot = fix.rosterPositions[c.moves[c.moves.length - 1][0]];
       const via = c.via ? `<span style="display:block;font-size:0.6rem;color:var(--gold-light);">↳ ${esc(luPlayerName(c.via.pid))} moves ${esc(c.via.slot)} → ${esc(slot)}</span>` : '';
-      return luOptRow(fix, c.pid, { landSlot, mixed: c.mixed, via, action: btn(slotIdx, c.pid, '⇄ Start') });
+      return luOptRow(fix, c.pid, { via, action: btn(slotIdx, c.pid, '⇄ Start') });
     }).join('');
     return `${title}<div class="rg-swap-pad" style="font-size:0.7rem;color:var(--parchment);margin-bottom:8px;">Starting at <b>${esc(slot)}</b> — choose who replaces him.</div>
       ${luOptHead(esc(slot) + ' — replacements')}${cur}<div class="lc-opts-list">${list}</div>${foot('')}`;
@@ -441,16 +440,13 @@ function rgSwapHtml(fix, pid) {
   if (!(fix.players || []).map(String).includes(pid)) return empty('Not on your roster in this league.');
   const opts = luBenchOptions(fix, pid);
   if (!opts.length) return empty(`He can't be started here: ${esc(luBenchWhyNot(fix, pid))}.`);
-  const me = luOptRow(fix, pid, { cls: ' cur', landSlot: luNormPos(p.position), tag: `<span style="color:var(--c-green);">▸ </span>` });
-  const pc = luPtsCtx(fix);
+  const me = luOptRow(fix, pid, { cls: ' cur', tag: `<span style="color:var(--c-green);">▸ </span>` });
   const list = opts.map(o => {
     const landSlot = fix.rosterPositions[o.plan.moves[o.plan.moves.length - 1][0]];
-    const myLbl = lswRankLabel(pid, landSlot, false, pc);
     const via = o.plan.via
-      ? `<span style="display:block;font-size:0.6rem;color:var(--gold-light);">↳ ${esc(luPlayerName(o.plan.via.pid))} moves ${esc(o.plan.via.slot)} → ${esc(o.slot)}, he takes ${esc(landSlot)}${myLbl ? ' as ' + esc(myLbl) : ''}</span>`
-      : (myLbl && luSlotKind(o.slot) !== 'dedicated' ? `<span style="display:block;font-size:0.6rem;color:var(--gold-light);">he'd be ${esc(myLbl)} here</span>` : '');
+      ? `<span style="display:block;font-size:0.6rem;color:var(--gold-light);">↳ ${esc(luPlayerName(o.plan.via.pid))} moves ${esc(o.plan.via.slot)} → ${esc(o.slot)}, he takes ${esc(landSlot)}</span>` : '';
     const tag = `<span class="diff-slot" style="font-size:0.58rem;padding:0 4px;margin-right:4px;">${luSlotChip(o.slot)}</span>`;
-    const row = luOptRow(fix, o.out, { landSlot: o.slot, tag, via, action: btn(o.slotIdx, pid, '⇄ Swap') });
+    const row = luOptRow(fix, o.out, { tag, via, action: btn(o.slotIdx, pid, '⇄ Swap') });
     return o.out === '0' ? row.replace(esc(luPlayerName('0')), '<i style="color:var(--brown-light);">empty slot</i>') : row;
   }).join('');
   return `${title}<div class="rg-swap-pad" style="font-size:0.7rem;color:var(--parchment);margin-bottom:8px;">${luOnIr(fix, pid) ? `He's ${esc(luIrRoom(opts[0].ir))}. You'll confirm that move when you swap. Choose` : 'On your bench — choose'} which starter he replaces.${luStatusWarn(pid) ? `<div class="lsw-warn" style="padding:6px 0 0;">⚠ ${esc(luStatusWarn(pid))}</div>` : ''}</div>
