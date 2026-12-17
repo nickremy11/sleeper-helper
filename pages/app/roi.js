@@ -189,7 +189,7 @@ async function roiSyncSleeper(ctx) {
       const s = roiEnsureSeason(lid, Number(lg.season));
       if (!s.ext_id) { s.ext_id = lg.league_id; ctx.touch(s); }   // never re-point a season someone merged
       ctx.extIndex[lg.league_id] = lid;
-      if (s.ext_id === lg.league_id && s.auto_finish == null && lg.status === 'complete') jobs.push({ s, lg });
+      if (s.ext_id === lg.league_id && s.auto_finish == null && (lg.status === 'complete' || roiMaybeOut(lg, st, last))) jobs.push({ s, lg });
     }
   }
   let done = 0;
@@ -200,9 +200,20 @@ async function roiSyncSleeper(ctx) {
   });
 }
 
+// A league still being played whose regular season has ended: worth looking at, because a team
+// that missed the playoffs already has its finish. Guillotine and no-playoff leagues have no such moment.
+function roiMaybeOut(lg, st, last) {
+  const start = Number(lg.settings?.playoff_week_start) || 0;
+  return lg.status === 'in_season' && Number(lg.season) === last && start > 0 && lg.settings?.type !== 3
+    && Number(st.leg ?? st.week) >= start;
+}
 // Playoff teams take their bracket placing; everyone else their regular-season
-// rank (wins, then points for — Sleeper's own standings order).
+// rank (wins, then points for — Sleeper's own standings order) — consolation games never count.
+// A league that isn't finished answers only for a team that missed the playoffs (null otherwise,
+// so it's asked again next sync): the bracket exists, I'm not in it, and every team's record
+// already holds the whole regular season (Sleeper flips the week before it banks the last results).
 async function roiSleeperFinish(lg) {
+  const done = lg.status === 'complete';
   const [rosters, bracket] = await Promise.all([
     api(`/league/${lg.league_id}/rosters`),
     api(`/league/${lg.league_id}/winners_bracket`).catch(() => []),
@@ -210,6 +221,12 @@ async function roiSleeperFinish(lg) {
   const me = (rosters || []).find(r => r.owner_id === S.userId || (r.co_owners || []).includes(S.userId));
   if (!me) return null;
   const st  = r => r.settings || {};
+  if (!done) {
+    const per = lg.settings?.league_average_match === 1 ? 2 : 1;   // a median league banks two games a week
+    const banked = Math.min(...rosters.map(r => ((st(r).wins || 0) + (st(r).losses || 0) + (st(r).ties || 0)) / per));
+    if (!(bracket || []).length || bracketRosterIds(bracket).has(me.roster_id)
+        || banked < Number(lg.settings.playoff_week_start) - 1) return null;
+  }
   const win = r => (st(r).wins || 0) + (st(r).ties || 0) / 2;
   const pts = r => (st(r).fpts || 0) + (st(r).fpts_decimal || 0) / 100;
   let finish = [...rosters].sort((a, b) => win(b) - win(a) || pts(b) - pts(a)).indexOf(me) + 1;
@@ -228,15 +245,18 @@ async function roiEspnRead(id, yr) {
   return r.json();
 }
 // null = I had no team that season. rankCalculatedFinal is 0 until the season
-// is decided, so an in-progress season reports a member with no finish yet.
+// is decided, so an in-progress season reports a member with no finish yet — except a team
+// that missed the playoffs: once the playoffs have begun its seed IS its finish.
 function roiEspnFinish(d, swid) {
-    const teams = d.teams || [];
+  const teams = d.teams || [];
   const team  = espnMyTeam(teams, swid);
   if (!team) return null;
   const final = team.rankCalculatedFinal || 0;
   const seed  = team.playoffSeed || 0;
   const cut   = d.settings?.scheduleSettings?.playoffTeamCount || 0;
-  return { finish: !final ? null : (cut && seed > cut ? seed : final), of: teams.length };
+  const regular = d.settings?.scheduleSettings?.matchupPeriodCount || 0;
+  const out = cut && seed > cut && regular && (d.status?.currentMatchupPeriod || 0) > regular;
+  return { finish: !final ? (out ? seed : null) : (cut && seed > cut ? seed : final), of: teams.length };
 }
 // ESPN keeps one league id for life, so every season shares ext_id espn_{id}.
 // Past seasons come from the current season's status.previousSeasons.
@@ -495,7 +515,7 @@ function roiDraw() {
       <tbody>${rows.map((l, i) => roiRowHtml(l, by[l.id] || {}, years, l.left_league && !rows[i - 1]?.left_league)).join('')}</tbody>
       <tfoot id="roi-foot">${roiFootHtml(by, years)}</tfoot>
     </table></div>` : `<div class="empty-state"><p>${ROI.syncing ? 'Finding your leagues…' : 'No leagues yet — sync, import your sheet, or add one.'}</p></div>`}
-    <p class="roi-hint">Blank dues = not paid yet (red for this season and later); $0 is a real amount. Faded finishes came from Sleeper/ESPN — type over one to correct it, clear it to go back. Striped years are seasons you weren't in; hover one to add it. Leagues marked left sit at the bottom and still count. Hidden leagues stay out of every total.</p>
+    <p class="roi-hint">Blank dues = not paid yet (red for this season and later); $0 is a real amount. Faded finishes came from Sleeper/ESPN — type over one to correct it, clear it to go back. A league you missed the playoffs in fills in as soon as the regular season ends; the rest wait for the season to finish. Striped years are seasons you weren't in; hover one to add it. Leagues marked left sit at the bottom and still count. Hidden leagues stay out of every total.</p>
     <div class="roi-sub">
       <div class="section-head"><h2>By Season</h2><div class="section-head-line"></div></div>
       <div id="roi-sum">${roiSummaryHtml(by)}</div>
