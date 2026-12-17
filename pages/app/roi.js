@@ -189,7 +189,7 @@ async function roiSyncSleeper(ctx) {
       const s = roiEnsureSeason(lid, Number(lg.season));
       if (!s.ext_id) { s.ext_id = lg.league_id; ctx.touch(s); }   // never re-point a season someone merged
       ctx.extIndex[lg.league_id] = lid;
-      if (s.ext_id === lg.league_id && s.auto_finish == null && (lg.status === 'complete' || roiMaybeOut(lg, st, last))) jobs.push({ s, lg });
+      if (s.ext_id === lg.league_id && s.auto_finish == null && (lg.status === 'complete' || roiMaybeOut(lg, st))) jobs.push({ s, lg });
     }
   }
   let done = 0;
@@ -202,10 +202,12 @@ async function roiSyncSleeper(ctx) {
 
 // A league still being played whose regular season has ended: worth looking at, because a team
 // that missed the playoffs already has its finish. Guillotine and no-playoff leagues have no such moment.
-function roiMaybeOut(lg, st, last) {
+// Sleeper calls a league 'post_season' once its playoffs start, and in December `league_create_season`
+// already reads next year — so "this season" is `st.season`, not the sync's `last`.
+function roiMaybeOut(lg, st) {
   const start = Number(lg.settings?.playoff_week_start) || 0;
-  return lg.status === 'in_season' && Number(lg.season) === last && start > 0 && lg.settings?.type !== 3
-    && Number(st.leg ?? st.week) >= start;
+  return (lg.status === 'in_season' || lg.status === 'post_season') && Number(lg.season) === Number(st.season)
+    && start > 0 && lg.settings?.type !== 3 && Number(st.leg ?? st.week) >= start;
 }
 // Playoff teams take their bracket placing; everyone else their regular-season
 // rank (wins, then points for — Sleeper's own standings order) — consolation games never count.
