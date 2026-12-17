@@ -1411,7 +1411,7 @@ function luToggleSlot(idx, slotIdx) {
   if (body) body.innerHTML = luBodyRows(fix, fix._shown ? 'diff' : 'current');
 }
 
-// One option row — Pos/Team · sheet Rank · season PPG · projection — shared by
+// One option row — sheet Rank · Pos · Team · Matchup · season PPG · projection — shared by
 // the slot-options panel, the Injury Swap's bench section and the ranks grid's
 // swap chooser, so a player reads identically wherever he is offered.
 // opts: {landSlot, mixed, cls, tag, via, action, attrs}
@@ -1423,9 +1423,11 @@ function luOptRow(fix, pid, opts = {}) {
   const inj  = injuryBadge(p.injury_status);
   const lbl  = lswRankLabel(pid, opts.landSlot, !!opts.mixed, pc);
   return `<div class="lc-opt${opts.cls || ''}"${opts.attrs || ''}>
-      <span class="lc-opt-name">${opts.tag || ''}${esc(luPlayerName(pid))}${inj ? ' ' + inj : ''}${(g => g ? ' <span class="lc-opt-game">' + g + '</span>' : '')(luGameBits(pid, fix))}${opts.via || ''}</span>
-      <span class="lc-opt-pos">${esc(luNormPos(p.position) || '')}${p.team ? ' ' + esc(p.team) : ''}</span>
+      <span class="lc-opt-name">${opts.tag || ''}${esc(luPlayerName(pid))}${inj ? ' ' + inj : ''}${opts.via || ''}</span>
       <span class="lc-opt-rank" style="${lbl ? '' : 'color:var(--brown-mid);'}">${lbl ? esc(lbl) : '—'}</span>
+      <span class="lc-opt-pos">${esc(luNormPos(p.position) || '')}</span>
+      <span class="lc-opt-team">${esc(p.team || '')}</span>
+      <span class="lc-opt-mu">${luGameBits(pid, fix)}</span>
       <span class="lc-opt-num" style="color:var(--parchment);"${ppg === null ? '' : ` title="${ppg.toFixed(1)} over ${gp} game${gp === 1 ? '' : 's'} played"`}>${ppg === null ? '–' : ppg.toFixed(1)}</span>
       <span class="lc-opt-num" style="color:var(--gold-light);">${luHaveProj() ? luPlayerPts(pid, pc).toFixed(1) : '–'}</span>
       <span class="lc-opt-act">${opts.action || ''}</span>
@@ -1435,8 +1437,10 @@ function luOptRow(fix, pid, opts = {}) {
 function luOptHead(titleHtml) {
   return `<div class="lc-opt hdr">
       <span class="lc-opt-name">${titleHtml}</span>
-      <span class="lc-opt-pos">Pos</span>
       <span class="lc-opt-rank">Rank</span>
+      <span class="lc-opt-pos">Pos</span>
+      <span class="lc-opt-team">Team</span>
+      <span class="lc-opt-mu">Matchup</span>
       <span class="lc-opt-num" title="Season-to-date PPG in this league's scoring">PPG</span>
       <span class="lc-opt-num">Proj</span>
       <span class="lc-opt-act"></span>
@@ -1774,6 +1778,7 @@ const LSW = {
   pid: null,        // the player being replaced, once chosen
   mode: null,       // null | 'ranks' | 'proj' | 'manual'
   targets: [],      // [{leagueId, idx, slotIdx, slot}] — snapshotted at pick time
+  open: new Set(),  // leagueIds whose chooser is open
   picks: {},        // {leagueId: replacementPid}
   done: {},         // {leagueId: 'ok' | 'fail'} — applied this session
   applied: {},      // {leagueId: [{slot, from, to}]} — what was actually sent, captured
@@ -1785,6 +1790,7 @@ const LSW = {
   // starter section benches him, this one starts him.
   bench: [],        // [{leagueId, idx}] — snapshotted at pick time, same reason as targets
   bMode: null,      // null | 'ranks' | 'proj' | 'manual'
+  bOpen: new Set(),
   bPicks: {},       // {leagueId: pid of the starter he replaces}
   bDone: {},        // {leagueId: 'ok' | 'fail'}
   bApplied: {},     // {leagueId: [{slot, from, to}]}
@@ -2013,6 +2019,7 @@ function lswBenchMap() {
 function lswPick(pid) {
   LSW.pid     = String(pid);
   LSW.mode    = null;
+  LSW.open    = new Set(); LSW.bOpen = new Set();
   LSW.targets = lswSnapshotTargets(pid);
   LSW.picks   = {};
   LSW.done    = {};
@@ -2035,11 +2042,12 @@ function lswClear() {
   lswDraw();
 }
 // ── mode selection ──
-// 'ranks' and 'proj' fill every league's pick in one shot; 'manual' clears them
-// and opens the per-league choosers instead.
+// 'ranks' and 'proj' fill every league's pick in one shot; 'manual' opens every
+// league's chooser. One league's own button opens just that one (lswToggle).
 function lswSetMode(mode) {
   LSW.mode = mode;
   LSW.msg = '';
+  LSW.open = new Set(mode === 'manual' ? LSW.targets.map(t => t.leagueId) : []);
   if (mode === 'manual') { lswDraw(); return; }
   if (mode === 'ranks' && !luHaveRankings()) {
     LSW.mode = null;
@@ -2062,6 +2070,18 @@ function lswSetMode(mode) {
   LSW.msg = `Picked a replacement in ${n} league${n === 1 ? '' : 's'}` +
             (none ? ` · ${none} with no eligible bench player` : '') + ' — review, then Apply.';
   LSW.msgColor = 'var(--gold-light)';
+  lswDraw();
+}
+
+// Open or close one league's chooser, leaving the others alone.
+function lswToggle(leagueId) {
+  if (!LSW.open.delete(leagueId)) LSW.open.add(leagueId);
+  if (LSW.mode === 'manual') LSW.mode = null;
+  lswDraw();
+}
+function lswBenchToggle(leagueId) {
+  if (!LSW.bOpen.delete(leagueId)) LSW.bOpen.add(leagueId);
+  if (LSW.bMode === 'manual') LSW.bMode = null;
   lswDraw();
 }
 
@@ -2173,7 +2193,9 @@ function lswCandRow(t, c, chosen) {
     <span style="color:var(--c-green);">${chosen ? '✓' : ''}</span>
     <span class="lsw-rank${lbl ? '' : ' none'}">${lbl ? esc(lbl) : '—'}</span>
     <span class="lsw-name">${esc(luPlayerName(c.pid))}${inj ? ' ' + inj : ''}${via}</span>
-    <span class="lsw-pos">${esc(luNormPos(p.position) || '')}${p.team ? ' ' + esc(p.team) : ''}</span>
+    <span class="lsw-pos">${esc(luNormPos(p.position) || '')}</span>
+    <span class="lsw-pos">${esc(p.team || '')}</span>
+    <span class="lsw-mu">${luGameBits(c.pid, t.fix)}</span>
     <span class="lsw-num" style="color:var(--parchment);"${ppg === null ? '' : ` title="${ppg.toFixed(1)} over ${gp} game${gp === 1 ? '' : 's'} played"`}>${ppg === null ? '–' : ppg.toFixed(1)}</span>
     <span class="lsw-num" style="color:var(--brown-light);">${luHaveProj() ? c.pts.toFixed(1) : '–'}</span>
   </div>`;
@@ -2242,23 +2264,24 @@ function lswLeagueBlock(t) {
        </div>`).join('')
     : '';
 
-  // Manual mode opens every league's chooser; the bulk modes keep them closed but
-  // one click away, since a bulk pick you disagree with in one league is the
-  // normal case.
-  const listOpen = LSW.mode === 'manual';
-  const list = listOpen
+  // Closed but one click away: a bulk pick you disagree with in one league is the
+  // normal case, and it shouldn't open the other 30.
+  const btn = label => `<div style="padding:6px 12px 8px;"><button class="ghost-btn" style="font-size:0.64rem;" onclick="lswToggle('${t.leagueId}')">${label}</button></div>`;
+  const list = LSW.open.has(t.leagueId)
     ? `<div class="lsw-cands">
          <div class="lsw-cand hdr">
            <span></span>
            <span class="lsw-rank-h">Rank</span>
-           <span>Replacement</span>
+           <span>Player</span>
            <span>Pos</span>
+           <span>Team</span>
+           <span class="lsw-mu">Matchup</span>
            <span class="lsw-num" title="Season-to-date PPG in this league's scoring">PPG</span>
            <span class="lsw-num">Proj</span>
          </div>
          ${cands.map(c => lswCandRow(t, c, String(pick) === c.pid)).join('')}
-       </div>`
-    : `<div style="padding:0 12px 8px;"><button class="ghost-btn" style="font-size:0.64rem;" onclick="lswSetMode('manual')">Choose a different player…</button></div>`;
+       </div>${btn('Close list')}`
+    : btn(pick ? 'Choose a different player…' : 'Choose a replacement…');
 
   return `<div class="lsw-league">${head}${chosenRow}${list}</div>`;
 }
@@ -2288,6 +2311,7 @@ function lswDraw() {
       <span style="font-family:var(--font-head),serif;font-size:1rem;color:var(--cream);">${esc(luPlayerName(LSW.pid))}</span>
       <span style="font-size:0.68rem;color:var(--brown-light);">${esc(luNormPos(p.position) || '')}${p.team ? ' · ' + esc(p.team) : ''}</span>
       ${injuryBadge(p.injury_status)}
+      ${luGameBits(LSW.pid)}
       <span style="font-size:0.7rem;color:var(--gold-light);">${where}</span>
       <button class="ghost-btn" style="font-size:0.64rem;margin-left:auto;" onclick="lswClear()">✕ ${rows.length || bRows.length ? 'Clear' : 'Done'}</button>
     </div>
@@ -2323,7 +2347,7 @@ function lswStarterSectionHtml(rows) {
       ${!canWrite ? `<span style="font-size:0.6rem;color:var(--brown-light);">add a Sleeper token to write lineups</span>` : ''}
     </div>
     ${LSW.msg ? `<div style="padding:0 12px 8px;font-size:0.68rem;color:${LSW.msgColor};">${esc(LSW.msg)}</div>` : ''}
-    <div class="lsw-leagues">${rows.map(lswLeagueBlock).join('')}</div>`;
+    <div>${rows.map(lswLeagueBlock).join('')}</div>`;
 }
 
 // ── bench half: leagues where he's NOT starting, and who he'd start over ──
@@ -2363,6 +2387,7 @@ function lswGain(fix, pid, out, src) {
 function lswBenchSetMode(mode) {
   LSW.bMode = mode;
   LSW.bMsg = '';
+  LSW.bOpen = new Set(mode === 'manual' ? LSW.bench.map(t => t.leagueId) : []);
   if (mode === 'manual') { lswDraw(); return; }
   if (mode === 'ranks' && !luHaveRankings()) {
     LSW.bMode = null;
@@ -2531,10 +2556,10 @@ function lswBenchLeagueBlock(t) {
        </div>`).join('')
     : '';
 
-  // Manual mode opens every league's list; the bulk modes keep it one click away.
-  if (LSW.bMode !== 'manual') {
+  const btn = label => `<div style="padding:6px 12px 8px;"><button class="ghost-btn" style="font-size:0.64rem;" onclick="lswBenchToggle('${t.leagueId}')">${label}</button></div>`;
+  if (!LSW.bOpen.has(t.leagueId)) {
     return `<div class="lsw-league">${head}${chosenRow || `<div style="padding:6px 12px;font-size:0.68rem;color:var(--brown-light);">He could start over ${opts.length} starter${opts.length === 1 ? '' : 's'} here.</div>`}
-      <div style="padding:${chosen ? '6px' : '0'} 12px 8px;"><button class="ghost-btn" style="font-size:0.64rem;" onclick="lswBenchSetMode('manual')">${chosen ? 'Choose someone else…' : 'Choose who he replaces…'}</button></div>
+      ${btn(chosen ? 'Choose someone else…' : 'Choose who he replaces…')}
     </div>`;
   }
 
@@ -2559,7 +2584,7 @@ function lswBenchLeagueBlock(t) {
     }).replace(esc(luPlayerName('0')), '<i style="color:var(--brown-light);">empty slot</i>');
   }).join('');
   return `<div class="lsw-league">${head}${chosenRow}
-    ${luOptHead('Starts over…')}${me}<div class="lc-opts-list">${list}</div>
+    ${luOptHead('Starts over…')}${me}<div class="lc-opts-list">${list}</div>${btn('Close list')}
   </div>`;
 }
 // Re-render the (hidden) cards behind the panel so their starters/badges are
