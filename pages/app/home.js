@@ -229,6 +229,9 @@ async function dashScoreboard(regular) {
   if (DASH.sb && DASH.sb.week === week && Date.now() - DASH.sb.at < DASH_SB_TTL) return fill(DASH.sb.html);
   try {
     await loadPlayers();
+    // ESPN, MFL and Yahoo leagues arrive after the Sleeper ones (S.espnReady); counting
+    // before they land left those matchups out of the record.
+    try { await S.espnReady; } catch {}
     try { if (RS._storedPrefs === undefined) await rsLoadPrefs(); } catch {}
     // The globals league-matchups.js reads, set to this week.
     S.season = String(st.season); S.week = week; S.playerMap = S.players; S.espnSkips = [];
