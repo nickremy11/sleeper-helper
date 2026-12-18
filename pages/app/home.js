@@ -191,13 +191,12 @@ function dashTradeWarnings(out, games) {
   return warns.sort((a, b) => a.kickoff - b.kickoff);
 }
 
-// Scoped to the leagues you're playing for this year: every redraft league plus
-// the dynasty leagues tagged Contender (Root For Me / League Summaries).
-// Rebuilders and untagged dynasty leagues are left out, and so are guillotine
-// leagues, whose record means something else.
+// Scoped to the leagues tagged Contending (profile → Contending), the same set as
+// the Scoreboard's Contenders pill, so the two records match. Guillotine leagues
+// are left out: their record means something else.
 function dashInScope(lgId) {
   if (lsIsGuillotine(lgId)) return false;
-  return rsLeagueCategory(lgId) === 'redraft' || RS.prefs[lgId]?.contender === true;
+  return RS.prefs[lgId]?.contender === true;
 }
 
 // Favourites starred on /scoreboard: the account's copy when signed in (the server
