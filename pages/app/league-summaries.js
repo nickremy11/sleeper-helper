@@ -1388,14 +1388,35 @@ function lsTitleOddsFor(lg, mode) {
   };
   // Seeds only matter when the bracket re-seeds. Sleeper's layout gives them;
   // elsewhere, record then points.
-  const byRecord = Object.entries(d.rosterStats || {})
+  const recordOrder = Object.entries(d.rosterStats || {})
     .sort(([, a], [, b]) => (b.wins || 0) - (a.wins || 0) || (b.fpts || 0) - (a.fpts || 0))
-    .slice(0, d.playoffTeams).map(([rid]) => Number(rid));
+    .map(([rid]) => Number(rid));
+  const byRecord = recordOrder.slice(0, d.playoffTeams);
   const seeds = LS.brackets[lg.league_id].seeds || ((!lg.source || lg.source === 'sleeper') && sleeperBracketSeeds(bracket)) || byRecord;
   const odds = bracketTitleOdds(bracket, pWin, seeds);
   if (!odds) return null;
   const p = odds[d.myRosterId] || 0;
-  return { p, alive: p > 0, made: p > 0 || bracketRosterIds(bracket).has(Number(d.myRosterId)), round: active };
+  const inIds = bracketRosterIds(bracket);
+  const made = p > 0 || inIds.has(Number(d.myRosterId));
+  return { p, alive: p > 0, made, round: active, seed: lsMySeed(lg, d, seeds, recordOrder, inIds, made) };
+}
+
+// My seed for the Title Chase seed chart. In the bracket: where the bracket puts
+// me (ESPN: its own playoffSeed), else my record rank. Out of it: the bracket's
+// size + my record rank among the teams that missed, so a red seed always sits
+// below every green one in that league (a commissioner-moved points team
+// included). null when it can't be told.
+function lsMySeed(lg, d, seeds, recordOrder, inIds, made) {
+  const me = Number(d.myRosterId);
+  if (lg.source === 'espn') { const s = Number(d._espn?.seedOf?.[me]); if (s > 0) return s; }
+  if (made) {
+    const i = (seeds || []).map(Number).indexOf(me);
+    if (i >= 0) return i + 1;
+    const j = recordOrder.indexOf(me);
+    return j >= 0 ? j + 1 : null;
+  }
+  const j = recordOrder.filter(rid => !inIds.has(rid)).indexOf(me);
+  return j >= 0 ? inIds.size + j + 1 : null;
 }
 
 // Every league in scope lands in exactly one bucket, so the card's breakdown adds
@@ -1403,7 +1424,7 @@ function lsTitleOddsFor(lg, mode) {
 // unread.
 function lsTitleChase(leagues) {
   const mode = lsTitleMode();
-  const out = { mode, total: 0, alive: 0, of: 0, best: [], missed: 0, notStarted: 0, noPlayoffs: 0, unread: 0, started: 0, loading: false };
+  const out = { mode, total: 0, alive: 0, of: 0, seeds: [], missed: 0, notStarted: 0, noPlayoffs: 0, unread: 0, started: 0, loading: false };
   for (const lg of leagues) {
     const d = LS.leagueData[lg.league_id];
     const detail = S.leagueDetails[lg.league_id];
@@ -1418,12 +1439,40 @@ function lsTitleChase(leagues) {
     if (!LS.brackets?.[lg.league_id]) { out.loading = true; continue; }
     const r = lsTitleOddsFor(lg, mode);
     if (!r) { out.unread++; continue; }
+    if (r.seed) out.seeds.push({ seed: r.seed, kind: !r.made ? 'out' : r.alive ? 'alive' : 'lost', name: lg.name || 'Unnamed' });
     if (!r.made) { out.missed++; continue; }
     out.of++; out.total += r.p;
-    if (r.alive) { out.alive++; out.best.push({ name: lg.name || 'Unnamed', p: r.p }); }
+    if (r.alive) out.alive++;
   }
-  out.best.sort((a, b) => b.p - a.p);
   return out;
+}
+
+// Seed distribution: one bar per seed, stacked green (still alive) → yellow
+// (made the bracket, since knocked out) → red (missed the playoffs), so each
+// colour stays in one block. Bar height = leagues at that seed.
+function lsSeedChartHtml(list) {
+  if (!list.length) return '<div class="rc-sub">No seeds to show yet</div>';
+  const maxSeed = Math.max(...list.map(x => x.seed));
+  const bins = Array.from({ length: maxSeed }, () => ({ alive: [], lost: [], out: [] }));
+  for (const x of list) bins[x.seed - 1][x.kind].push(x.name);
+  const top = Math.max(...bins.map(b => b.alive.length + b.lost.length + b.out.length));
+  const KINDS = [['out', 'missed the playoffs'], ['lost', 'knocked out'], ['alive', 'still alive']];   // top → bottom
+  const cols = bins.map((b, i) => {
+    const n = b.alive.length + b.lost.length + b.out.length;
+    const tip = KINDS.filter(([k]) => b[k].length).reverse()
+      .map(([k, l]) => `${b[k].length} ${l}: ${b[k].join(', ')}`).join('\n');
+    const segs = KINDS.filter(([k]) => b[k].length)
+      .map(([k]) => `<span class="rc-seed-seg ${k}" style="flex:${b[k].length}"></span>`).join('');
+    return `<div class="rc-seed-col" title="${esc(`Seed ${i + 1}${n ? '\n' + tip : ''}`)}">
+      <div class="rc-seed-track">${n ? `<div class="rc-seed-n" style="bottom:calc(${n / top * 100}% + 2px)">${n}</div>
+        <div class="rc-seed-bar" style="height:${n / top * 100}%">${segs}</div>` : ''}</div>
+      <div class="rc-seed-lbl">${i + 1}</div>
+    </div>`;
+  }).join('');
+  const count = k => list.filter(x => x.kind === k).length;
+  const key = [['alive', 'Alive'], ['lost', 'Knocked out'], ['out', 'Missed']].filter(([k]) => count(k))
+    .map(([k, l]) => `<span><i class="rc-seed-dot ${k}"></i>${l} ${count(k)}</span>`).join('');
+  return `<div class="rc-seed-chart">${cols}</div><div class="rc-seed-key">${key}</div>`;
 }
 
 function lsTitleHtml(tc) {
@@ -1443,8 +1492,8 @@ function lsTitleHtml(tc) {
           <div class="rc-bar"><span class="fill" style="width:${tc.of ? tc.alive / tc.of * 100 : 0}%"></span></div>
         </div>
         <div style="grid-column: span 2;">
-          <div class="rc-stat-lbl">Best Shots</div>
-          ${tc.best.length ? tc.best.slice(0, 4).map(b => `<div class="rc-sub">${esc(b.name)} · <b>${Math.round(b.p * 100)}%</b></div>`).join('') : '<div class="rc-sub">No league still in the bracket</div>'}
+          <div class="rc-stat-lbl">Your Seeds</div>
+          ${lsSeedChartHtml(tc.seeds)}
         </div>
       </div>`
     : `<div class="rc-sub">${tc.loading ? 'Reading the brackets…' : 'No bracket to read yet.'}</div>`;

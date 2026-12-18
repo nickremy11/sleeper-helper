@@ -784,6 +784,18 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
                 border-bottom: 1px solid var(--rule-in); padding-bottom: 5px; margin-bottom: 8px; }
 .rc-half-head span { letter-spacing: 0.06em; }
 .rc-row4 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 22px; }
+.rc-seed-chart { display: flex; gap: 5px; height: 130px; margin-top: 4px; padding-top: 14px; }
+.rc-seed-col { flex: 1 1 0; min-width: 0; max-width: 34px; display: flex; flex-direction: column; cursor: default; }
+.rc-seed-track { position: relative; flex: 1; }
+.rc-seed-n { position: absolute; left: 0; right: 0; text-align: center; font-family: var(--font-body), serif; font-size: 0.66rem; color: var(--brown-mid); line-height: 1; }
+.rc-seed-bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; border-radius: 6px; overflow: hidden; }
+.rc-seed-seg { display: block; min-height: 3px; }
+.rc-seed-seg.alive, .rc-seed-dot.alive { background: var(--c-green); }
+.rc-seed-seg.lost,  .rc-seed-dot.lost  { background: #f0b93a; }
+.rc-seed-seg.out,   .rc-seed-dot.out   { background: var(--c-red); }
+.rc-seed-lbl { text-align: center; font-family: var(--font-body), serif; font-size: 0.66rem; color: var(--brown-light); margin-top: 3px; line-height: 1; }
+.rc-seed-key { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 6px; font-family: var(--font-body), serif; font-size: 0.7rem; color: var(--brown-mid); }
+.rc-seed-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: 0; }
 @media (max-width: 860px) { .rc-halves { grid-template-columns: 1fr; gap: 14px; } .rc-row4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* Filter pills as programme buttons (also Scout's and Live Matchups'). */
 .ls-mode-pill { background: var(--card); border: 2px solid var(--edge); border-radius: 6px; color: var(--card-text); font-family: var(--font-display), serif;
@@ -1105,7 +1117,7 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 <script src="/app/guide.js?v=20261216c"></script>
 <script src="/app/drafts.js?v=20261209"></script>
 <script src="/app/rostership.js?v=20261125"></script>
-<script src="/app/league-summaries.js?v=20261216"></script>
+<script src="/app/league-summaries.js?v=20261217"></script>
 <script src="/app/trade-partners.js?v=20261216"></script>
 <script src="/app/scout.js?v=20261216"></script>
 <script src="/app/madden.js?v=20261209"></script>
