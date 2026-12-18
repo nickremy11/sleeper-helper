@@ -113,7 +113,7 @@ footer { padding: 32px 0 20px; }
         <input id="adm-q" class="adm-search" type="search" placeholder="Search email, name, Sleeper…" oninput="admSearch(this.value)" />
       </div>
       <div id="admin-body"></div>
-      <div class="adm-note">Last seen = the last time the account used any FF Historian page while signed in (recorded every 5 minutes at most). Sign-ins before Dec 17, 2026 are estimated from the account's newest session (~).</div>
+      <div class="adm-note">Last seen = the last day the account used any FF Historian page while signed in (today in green). Sign-ins before Dec 17, 2026 are estimated from the account's newest session (~).</div>
     </div>
 
     <footer>
@@ -177,20 +177,6 @@ async function loadAccounts() {
 function admDate(ts) {
   return new Date(ts).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
-function admFull(ts) {
-  return new Date(ts).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-}
-function admAgo(ts) {
-  const m = Math.floor((Date.now() - ts) / 60000);
-  if (m < 10) return 'just now';
-  if (m < 60) return m + ' min ago';
-  const h = Math.floor(m / 60);
-  if (h < 24) return h + 'h ago';
-  const d = Math.floor(h / 24);
-  if (d < 30) return d + (d === 1 ? ' day ago' : ' days ago');
-  return admDate(ts);
-}
-
 function admSort(key) {
   const col = ADM_COLS.find(c => c.key === key);
   if (!col) return;
@@ -239,18 +225,18 @@ function renderAccounts() {
                  (u.is_admin ? '<span class="adm-tag lead">Site Lead</span>' : '');
     let seen = '<span class="adm-none">never</span>';
     if (u.last_seen_at) {
-      const fresh = Date.now() - u.last_seen_at < 864e5;
+      const fresh = new Date(u.last_seen_at).toDateString() === new Date().toDateString();
       const login = u.last_login_at
-        ? '<span class="adm-sub" title="' + esc(admFull(u.last_login_at)) + '">signed in ' + (u.login_estimated ? '~' : '') + admDate(u.last_login_at) + '</span>'
+        ? '<span class="adm-sub">signed in ' + (u.login_estimated ? '~' : '') + admDate(u.last_login_at) + '</span>'
         : '';
-      seen = '<span class="' + (fresh ? 'adm-fresh' : '') + '" title="' + esc(admFull(u.last_seen_at)) + '">' + admAgo(u.last_seen_at) + '</span>' + login;
+      seen = '<span class="' + (fresh ? 'adm-fresh' : '') + '">' + admDate(u.last_seen_at) + '</span>' + login;
     }
     return '<tr>' +
       '<td class="email">' + esc(u.email) + '</td>' +
       '<td>' + (u.name ? esc(u.name) : '<span class="adm-none">—</span>') + '</td>' +
       '<td>' + (u.sleeper_username ? esc(u.sleeper_username) : '<span class="adm-none">—</span>') + '</td>' +
       '<td>' + tags + '</td>' +
-      '<td class="date" title="' + esc(admFull(u.created_at)) + '">' + admDate(u.created_at) + '</td>' +
+      '<td class="date">' + admDate(u.created_at) + '</td>' +
       '<td class="date">' + seen + '</td>' +
       '<td><button class="adm-del" onclick="deleteUser(' + jsArg(u.email) + ', this)">Delete</button></td>' +
     '</tr>';
