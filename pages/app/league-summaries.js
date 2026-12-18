@@ -1422,6 +1422,13 @@ function lsMySeed(lg, d, seeds, recordOrder, inIds, made) {
 // Every league in scope lands in exactly one bucket, so the card's breakdown adds
 // up: of (brackets I made — the denominator everywhere), missed, notStarted, noPlayoffs,
 // unread.
+// Today's seed in a league whose playoffs haven't started: ESPN's own
+// playoffSeed (it knows the league's tiebreaks), else the standing (wins, then PF).
+function lsCurrentSeed(lg, d) {
+  if (lg.source === 'espn') { const s = Number(d._espn?.seedOf?.[d.myRosterId]); if (s > 0) return s; }
+  return d.standing > 0 ? d.standing : null;
+}
+
 function lsTitleChase(leagues) {
   const mode = lsTitleMode();
   const out = { mode, total: 0, alive: 0, of: 0, seeds: [], missed: 0, notStarted: 0, noPlayoffs: 0, unread: 0, started: 0, loading: false };
@@ -1430,9 +1437,12 @@ function lsTitleChase(leagues) {
     const detail = S.leagueDetails[lg.league_id];
     if (!d) continue;
     if (!lsPlayoffsOn(lg, d, detail)) {
-      if (lg.source === 'espn') out.notStarted++;
-      else if (!detail?.settings?.playoff_week_start || POINTS_ONLY_LEAGUES.has(lg.league_id) || LS_BIG_POOL_LEAGUES.has(lg.league_id)) out.noPlayoffs++;
-      else out.notStarted++;
+      if (lg.source !== 'espn' && (!detail?.settings?.playoff_week_start || POINTS_ONLY_LEAGUES.has(lg.league_id) || LS_BIG_POOL_LEAGUES.has(lg.league_id))) { out.noPlayoffs++; continue; }
+      out.notStarted++;
+      // Before the bracket: the seed I'd have today (green inside the playoff
+      // spots, red outside). Nothing until a week is in the books.
+      const seed = d.banked > 0 ? lsCurrentSeed(lg, d) : null;
+      if (seed) out.seeds.push({ seed, kind: seed <= (d.playoffTeams || 0) ? 'alive' : 'out', name: lg.name || 'Unnamed', now: true });
       continue;
     }
     out.started++;
@@ -1454,9 +1464,9 @@ function lsSeedChartHtml(list) {
   if (!list.length) return '<div class="rc-sub">No seeds to show yet</div>';
   const maxSeed = Math.max(...list.map(x => x.seed));
   const bins = Array.from({ length: maxSeed }, () => ({ alive: [], lost: [], out: [] }));
-  for (const x of list) bins[x.seed - 1][x.kind].push(x.name);
+  for (const x of list) bins[x.seed - 1][x.kind].push(x.name + (x.now ? ' (now)' : ''));
   const top = Math.max(...bins.map(b => b.alive.length + b.lost.length + b.out.length));
-  const KINDS = [['out', 'missed the playoffs'], ['lost', 'knocked out'], ['alive', 'still alive']];   // top → bottom
+  const KINDS = [['out', 'outside the playoffs'], ['lost', 'knocked out'], ['alive', 'in a playoff spot / still alive']];   // top → bottom
   const cols = bins.map((b, i) => {
     const n = b.alive.length + b.lost.length + b.out.length;
     const tip = KINDS.filter(([k]) => b[k].length).reverse()
@@ -1470,21 +1480,27 @@ function lsSeedChartHtml(list) {
     </div>`;
   }).join('');
   const count = k => list.filter(x => x.kind === k).length;
-  const key = [['alive', 'Alive'], ['lost', 'Knocked out'], ['out', 'Missed']].filter(([k]) => count(k))
+  const key = [['alive', 'Playoff seed'], ['lost', 'Knocked out'], ['out', 'Outside']].filter(([k]) => count(k))
     .map(([k, l]) => `<span><i class="rc-seed-dot ${k}"></i>${l} ${count(k)}</span>`).join('');
   return `<div class="rc-seed-chart">${cols}</div><div class="rc-seed-key">${key}</div>`;
 }
 
 function lsTitleHtml(tc) {
-  if (!tc.started) return '';
+  if (!tc.started) {
+    // Regular season: just the seed chart, from today's standings.
+    if (!tc.seeds.length) return '';
+    return `<div class="rc-rule">Your Seeds</div>
+      <div class="rc-seed-solo">${lsSeedChartHtml(tc.seeds)}</div>
+      <div class="rc-foot">Where you'd be seeded if the season ended today, across ${tc.seeds.length} league${tc.seeds.length === 1 ? '' : 's'}. Green is a playoff spot.</div>`;
+  }
   const pills = LS_TITLE_MODES.map(([v, l]) =>
     `<button class="ls-mode-pill${tc.mode === v ? ' active' : ''}" onclick="lsSetTitleMode('${v}')">${l}</button>`).join('');
-  const body = tc.of
+  const body = tc.of || tc.seeds.length
     ? `<div class="rc-row4">
         <div>
           <div class="rc-stat-lbl">Expected Titles</div>
           <div class="rc-big">${tc.total.toFixed(2)}</div>
-          <div class="rc-sub">across ${tc.of} bracket${tc.of === 1 ? '' : 's'} you made</div>
+          <div class="rc-sub">${tc.of ? `across ${tc.of} bracket${tc.of === 1 ? '' : 's'} you made` : 'no bracket you made yet'}</div>
         </div>
         <div>
           <div class="rc-stat-lbl">Still Alive</div>
@@ -1497,7 +1513,7 @@ function lsTitleHtml(tc) {
         </div>
       </div>`
     : `<div class="rc-sub">${tc.loading ? 'Reading the brackets…' : 'No bracket to read yet.'}</div>`;
-  const split = [[tc.of, 'in the bracket'], [tc.missed, 'missed the playoffs'], [tc.notStarted, 'not started yet'],
+  const split = [[tc.of, 'in the bracket'], [tc.missed, 'missed the playoffs'], [tc.notStarted, 'not started yet (seeded by today\'s standings)'],
     [tc.noPlayoffs, 'with no playoffs'], [tc.unread, 'unreadable, not counted']]
     .filter(([n]) => n).map(([n, l]) => `${n} ${l}`).join(' · ');
   const notes = tc.loading ? '' : `Your leagues: ${split}.`;
