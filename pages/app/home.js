@@ -191,12 +191,13 @@ function dashTradeWarnings(out, games) {
   return warns.sort((a, b) => a.kickoff - b.kickoff);
 }
 
-// Scoped to the leagues tagged Contending (profile → Contending), the same set as
-// the Scoreboard's Contenders pill, so the two records match. Guillotine leagues
-// are left out: their record means something else.
+// Scoped exactly like the Scoreboard's Contenders pill (scoreboard.html loadPrefs):
+// a league tagged Contending, or one with no tag at all (Root For Me's default is
+// contending). Guillotine leagues are left out: their record means something else.
 function dashInScope(lgId) {
   if (lsIsGuillotine(lgId)) return false;
-  return RS.prefs[lgId]?.contender === true;
+  const p = RS.prefs[lgId] ?? RS._storedPrefs?.[lgId];
+  return p ? !!p.contender : true;
 }
 
 // Favourites starred on /scoreboard: the account's copy when signed in (the server
