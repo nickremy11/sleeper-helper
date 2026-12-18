@@ -693,7 +693,10 @@ function lmBuild() {
     if (!my.proj && !opp.proj && !my.now && !opp.now) { noOpp++; continue; }
     const row = { lg, my, opp, oppRosterId: r.oppMatchup.roster_id, oppName: r.oppName || null, ...lmEvaluate(my, opp), medianP: null };
     // Only Sleeper exposes a median game; ESPN's settings have no such flag.
-    if (lg.settings?.league_average_match === 1 && r.allMatchups?.length > 1) {
+    // No median game in the playoffs: from playoff_week_start on, it's H2H only.
+    const poStart = +lg.settings?.playoff_week_start || 0;
+    const inPlayoffs = poStart > 0 && +S.week >= poStart;
+    if (!inPlayoffs && lg.settings?.league_average_match === 1 && r.allMatchups?.length > 1) {
       const teams = r.allMatchups.map(m => m.roster_id === r.myMatchup.roster_id ? my : lmSide(m, r, fracs));
       row.medianP = lmMedianOdds(teams, r.allMatchups.findIndex(m => m.roster_id === r.myMatchup.roster_id));
     }
