@@ -236,6 +236,7 @@ async function deleteUserAccount(userId, env) {
     env.DB.prepare('DELETE FROM email_verifications WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM password_resets WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM user_identities WHERE user_id = ?').bind(userId),
+    env.DB.prepare('DELETE FROM user_activity WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM users WHERE id = ?').bind(userId),
   ]);
@@ -266,7 +267,38 @@ export async function getAuthUser(request, env) {
     await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(sessionId).run();
     return null;
   }
+  await touchActivity(row.user_id, env, false);
   return row;
+}
+
+// ── Last sign-in / last seen (user_activity, shown on the Site Lead page) ──────
+// "Seen" = any signed-in request to this worker (every page on every site asks
+// /api/auth/me, so that covers them all). Written at most once per
+// ACTIVITY_EVERY_MS per user: the isolate remembers its last write, and the SQL
+// guard stops a write when another isolate already made one. Never allowed to
+// break sign-in — a failure (table not created yet) is ignored.
+const ACTIVITY_EVERY_MS = 5 * 60 * 1000;
+const _activityTouched = new Map();
+async function touchActivity(userId, env, login) {
+  const now = Date.now();
+  if (!login && now - (_activityTouched.get(userId) || 0) < ACTIVITY_EVERY_MS) return;
+  _activityTouched.set(userId, now);
+  try {
+    if (login) {
+      await env.DB.prepare(
+        `INSERT INTO user_activity (user_id, last_login_at, last_seen_at) VALUES (?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET last_login_at = excluded.last_login_at, last_seen_at = excluded.last_seen_at`
+      ).bind(userId, now, now).run();
+    } else {
+      await env.DB.prepare(
+        `INSERT INTO user_activity (user_id, last_seen_at) VALUES (?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET last_seen_at = excluded.last_seen_at
+         WHERE user_activity.last_seen_at IS NULL OR user_activity.last_seen_at < ?`
+      ).bind(userId, now, now - ACTIVITY_EVERY_MS).run();
+    }
+  } catch (e) {
+    console.warn('[activity]', e.message);
+  }
 }
 
 // ── Response helpers ──────────────────────────────────────────────────────────
@@ -288,6 +320,7 @@ export async function createSession(userId, env) {
   const id = randomHex(32);
   await env.DB.prepare('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)')
     .bind(id, userId, Date.now() + SESSION_TTL_MS).run();
+  await touchActivity(userId, env, true);
   return `sh_session=${id}; HttpOnly; Secure; SameSite=Strict; Domain=.ffhistorian.com; Max-Age=${SESSION_TTL}; Path=/`;
 }
 
@@ -495,10 +528,22 @@ export async function requireAdmin(request, env) {
 
 async function adminListUsers(request, env) {
   if (!(await requireAdmin(request, env))) return errRes('Not authorized', 401);
+  // Before user_activity existed nothing was recorded, so a user with no row
+  // falls back to their newest session's start (expires_at − session length),
+  // flagged login_estimated. Nobody signed in since then reads as never.
   const { results } = await env.DB.prepare(
-    'SELECT id, email, name, sleeper_username, email_verified, is_admin, created_at FROM users ORDER BY created_at DESC'
-  ).all();
-  return jsonRes({ users: results });
+    `SELECT u.id, u.email, u.name, u.sleeper_username, u.email_verified, u.is_admin, u.created_at,
+            a.last_login_at, a.last_seen_at,
+            (SELECT MAX(s.expires_at) - ? FROM sessions s WHERE s.user_id = u.id) AS session_start
+     FROM users u LEFT JOIN user_activity a ON a.user_id = u.id
+     ORDER BY u.created_at DESC`
+  ).bind(SESSION_TTL_MS).all();
+  const users = results.map(({ session_start, ...u }) => {
+    if (u.last_login_at == null && session_start != null) { u.last_login_at = session_start; u.login_estimated = true; }
+    if (u.last_seen_at == null) u.last_seen_at = u.last_login_at;
+    return u;
+  });
+  return jsonRes({ users });
 }
 
 async function adminDeleteUser(request, env) {

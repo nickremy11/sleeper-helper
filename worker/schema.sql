@@ -25,6 +25,14 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sessions_user  ON sessions(user_id);
+
+-- Last sign-in / last seen per account (Site Lead page). last_seen_at is written
+-- at most every 5 minutes per user (touchActivity in auth.js).
+CREATE TABLE IF NOT EXISTS user_activity (
+  user_id       TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  last_login_at INTEGER,
+  last_seen_at  INTEGER
+);
 CREATE INDEX IF NOT EXISTS idx_users_email    ON users(email);
 
 -- ── Email verification (registration) + password reset — both one-time-passcode ──

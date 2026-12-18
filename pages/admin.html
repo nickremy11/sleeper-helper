@@ -12,59 +12,64 @@
 <script>try{if(/(?:^|; )sh_theme=dark/.test(document.cookie)||localStorage.getItem("sh_theme")==="dark")document.documentElement.setAttribute("data-theme","dark")}catch(e){}</script>
 <style>
 
-.banner-inner {
-  position: relative; z-index: 1;
-  max-width: 900px; margin: 0 auto;
-  padding: 24px 32px 20px;
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
-}
+.main { max-width: var(--page-max); margin: 0 auto; padding: 28px 32px 80px; }
+.section-head { margin-bottom: 18px; }
 
-.main { max-width: 900px; margin: 0 auto; padding: 32px 32px 80px; }
+/* The table wears League Summaries' look: .ls-table (shared-styles.css) gives
+   it the card surface and the ink header band; the shapes below copy index.html's. */
+.adm-wrap { overflow-x: auto; border-radius: 10px; }
+.adm-table { width: 100%; border-collapse: collapse; background: var(--brown-dark); font-size: 0.92rem; border: 2px solid var(--edge); }
+.adm-table th {
+  background: var(--ink-bg); font-family: var(--font-display), serif; font-size: 0.61rem; letter-spacing: 0.18em;
+  text-transform: uppercase; color: var(--gold); text-align: left; padding: 11px 12px; white-space: nowrap;
+  cursor: pointer; user-select: none; transition: color 0.15s;
+}
+.adm-table th:hover, .adm-table th.on { color: var(--gold-light); }
+.adm-table th.nosort { cursor: default; }
+.adm-table th .arr { margin-left: 3px; font-size: 0.62rem; opacity: 0.45; }
+.adm-table th.on .arr { opacity: 1; }
+.adm-table td { padding: 8px 12px; border-bottom: 1px solid var(--rule); vertical-align: middle; color: var(--parchment); font-family: var(--font-body), serif; }
+.adm-table tr:last-child td { border-bottom: none; }
+.adm-table tbody tr:hover td { background: var(--card-hover); }
+.adm-table td.email { font-weight: 600; color: var(--cream); word-break: break-all; }
+.adm-table td.date { white-space: nowrap; }
+.adm-sub { display: block; font-size: 0.74rem; color: var(--brown-light); margin-top: 1px; }
+.adm-none { color: var(--brown-light); font-style: italic; }
+.adm-fresh { color: var(--c-green); font-weight: 600; }
 
-.section-head { margin-bottom: 20px; }
-.section-head h2 { font-size: 1rem; }
+.adm-tag {
+  display: inline-block; font-family: var(--font-display), serif; font-size: 0.6rem; letter-spacing: 0.1em;
+  text-transform: uppercase; padding: 3px 7px; border-radius: 4px; border: 1px solid currentColor; white-space: nowrap; margin: 1px 2px 1px 0;
+}
+.adm-tag.ok   { color: var(--c-green); }
+.adm-tag.pend { color: var(--c-amber); }
+.adm-tag.lead { color: var(--card-gold); background: rgba(var(--tint),0.04); }
 
-.admin-card {
-  background: var(--brown-dark); border: 2px solid var(--brown-mid); border-radius: 2px;
-  padding: 20px 24px; box-shadow: 4px 4px 0 var(--brown-mid);
+.adm-del {
+  background: transparent; border: 1.5px solid var(--c-red); color: var(--c-red);
+  font-family: var(--font-display), serif; font-size: 0.6rem; letter-spacing: 0.12em; text-transform: uppercase;
+  padding: 5px 10px; cursor: pointer; border-radius: 6px; white-space: nowrap;
 }
+.adm-del:hover { background: var(--c-red); color: var(--card); }
+.adm-del:disabled { opacity: 0.4; cursor: not-allowed; }
 
-table.accounts { width: 100%; border-collapse: collapse; font-family: var(--font-body), serif; }
-table.accounts th {
-  font-family: var(--font-display), serif; font-size: 0.64rem; letter-spacing: 0.15em; text-transform: uppercase;
-  color: var(--gold); text-align: left; padding: 0 10px 10px; border-bottom: 1px solid var(--brown-mid);
-}
-table.accounts td { padding: 10px; border-bottom: 1px solid rgba(var(--tint),0.06); color: var(--cream); font-size: 0.92rem; vertical-align: middle; }
-table.accounts tr:last-child td { border-bottom: none; }
-.badge { font-family: var(--font-display), serif; letter-spacing: 0.1em; padding: 3px 8px; white-space: nowrap; }
-.badge.ok    { background: var(--green); color: var(--gold-light); }
-.badge.pend  { background: var(--brown-mid); color: var(--brown-light); }
-.badge.admin { background: var(--gold); color: var(--brown-dark); }
-.admin-del-btn {
-  background: var(--red); border: 1px solid var(--red); color: var(--cream);
-  font-family: var(--font-display), serif; font-size: 0.64rem; letter-spacing: 0.12em;
-  text-transform: uppercase; padding: 5px 10px; cursor: pointer; border-radius: 2px;
-  transition: opacity 0.2s; white-space: nowrap;
-}
-.admin-del-btn:hover { opacity: 0.85; }
-.admin-del-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-.admin-empty, .admin-loading, .admin-err {
-  font-family: var(--font-body), serif; font-style: italic; color: var(--brown-light); padding: 20px 0; text-align: center;
-}
-.admin-err { color: var(--c-red); }
-.admin-count { font-family: var(--font-body), serif; font-size: 0.85rem; color: var(--brown-light); font-style: italic; margin-bottom: 14px; }
+.adm-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.adm-count { font-family: var(--font-body), serif; font-size: 0.88rem; color: var(--brown-light); font-style: italic; }
+.adm-search { flex: 0 1 260px; margin-left: auto; padding: 7px 10px; border-radius: 6px; border: 2px solid var(--edge);
+  background: var(--card); color: var(--card-text); font-family: var(--font-body), serif; font-size: 0.88rem; }
+.adm-note { font-family: var(--font-body), serif; font-size: 0.78rem; color: var(--brown-light); font-style: italic; margin-top: 10px; }
 
-.guest-card, .denied-card {
-  background: var(--brown-dark); border: 2px solid var(--gold); border-radius: 2px;
-  padding: 32px; text-align: center; margin-top: 48px;
-}
-.guest-card p, .denied-card p {
-  font-family: var(--font-head), serif; font-style: italic;
-  font-size: 1.1rem; color: var(--parchment); margin-bottom: 20px;
-}
+.guest-card, .denied-card { padding: 32px; text-align: center; margin-top: 40px; }
+.guest-card p, .denied-card p { font-family: var(--font-head), serif; font-style: italic; font-size: 1.1rem; color: var(--parchment); margin-bottom: 20px; }
+.denied-card p { margin-bottom: 0; }
 
 footer { padding: 32px 0 20px; }
 
+@media (max-width: 700px) {
+  .main { padding: 20px 14px 60px; }
+  .adm-table td, .adm-table th { padding-left: 8px; padding-right: 8px; }
+  .adm-search { flex-basis: 100%; margin-left: 0; }
+}
 </style>
 </head>
 <body>
@@ -86,14 +91,14 @@ footer { padding: 32px 0 20px; }
   <div class="main">
 
     <div id="guest-view" style="display:none;">
-      <div class="guest-card">
+      <div class="guest-card card">
         <p>Sign in to view the Site Lead dashboard.</p>
         <button class="guest-signin-btn" onclick="SharedAuth.openModal()">Sign In</button>
       </div>
     </div>
 
     <div id="denied-view" style="display:none;">
-      <div class="denied-card">
+      <div class="denied-card card">
         <p>You don't have access to this page.</p>
       </div>
     </div>
@@ -103,10 +108,12 @@ footer { padding: 32px 0 20px; }
         <h2>Accounts</h2>
         <div class="section-head-line"></div>
       </div>
-      <div class="admin-card">
-        <div id="admin-count" class="admin-count"></div>
-        <div id="admin-body"></div>
+      <div class="adm-bar">
+        <div id="admin-count" class="adm-count"></div>
+        <input id="adm-q" class="adm-search" type="search" placeholder="Search email, name, Sleeper…" oninput="admSearch(this.value)" />
       </div>
+      <div id="admin-body"></div>
+      <div class="adm-note">Last seen = the last time the account used any FF Historian page while signed in (recorded every 5 minutes at most). Sign-ins before Dec 17, 2026 are estimated from the account's newest session (~).</div>
     </div>
 
     <footer>
@@ -139,50 +146,120 @@ function showAdmin() {
   document.getElementById('admin-view').style.display  = '';
 }
 
+// ── Accounts table ─────────────────────────────────────────────────────────
+// Sort state is remembered in this browser. Blank values always sink.
+const ADM = { users: [], q: '', sort: 'seen', dir: -1 };
+try { Object.assign(ADM, JSON.parse(localStorage.getItem('adm_sort') || '{}')); } catch (e) {}
+
+const ADM_COLS = [
+  { key: 'email',   label: 'Email',     dir: 1,  val: u => (u.email || '').toLowerCase() },
+  { key: 'name',    label: 'Name',      dir: 1,  val: u => (u.name || '').toLowerCase() || null },
+  { key: 'sleeper', label: 'Sleeper',   dir: 1,  val: u => (u.sleeper_username || '').toLowerCase() || null },
+  { key: 'status',  label: 'Status',    dir: -1, val: u => (u.is_admin ? 2 : 0) + (u.email_verified ? 1 : 0) },
+  { key: 'created', label: 'Created',   dir: -1, val: u => u.created_at || null },
+  { key: 'seen',    label: 'Last seen', dir: -1, val: u => u.last_seen_at || null },
+];
+
 async function loadAccounts() {
   const body = document.getElementById('admin-body');
-  body.innerHTML = '<div class="admin-loading">Loading accounts…</div>';
+  body.innerHTML = loading('Loading accounts');
   try {
     const r = await fetch(SH_API + '/auth/admin/users', { credentials: 'include' });
     const d = await r.json();
     if (d.error) throw new Error(d.error);
-    renderAccounts(d.users || []);
+    ADM.users = d.users || [];
+    renderAccounts();
   } catch (e) {
-    body.innerHTML = '<div class="admin-err">' + esc(e.message) + '</div>';
+    body.innerHTML = '<div class="err-state">' + esc(e.message) + '</div>';
   }
 }
 
-function renderAccounts(users) {
+function admDate(ts) {
+  return new Date(ts).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+function admFull(ts) {
+  return new Date(ts).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+function admAgo(ts) {
+  const m = Math.floor((Date.now() - ts) / 60000);
+  if (m < 10) return 'just now';
+  if (m < 60) return m + ' min ago';
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + 'h ago';
+  const d = Math.floor(h / 24);
+  if (d < 30) return d + (d === 1 ? ' day ago' : ' days ago');
+  return admDate(ts);
+}
+
+function admSort(key) {
+  const col = ADM_COLS.find(c => c.key === key);
+  if (!col) return;
+  ADM.dir = ADM.sort === key ? -ADM.dir : col.dir;
+  ADM.sort = key;
+  try { localStorage.setItem('adm_sort', JSON.stringify({ sort: ADM.sort, dir: ADM.dir })); } catch (e) {}
+  renderAccounts();
+}
+
+function admSearch(q) { ADM.q = q.trim().toLowerCase(); renderAccounts(); }
+
+function admRows() {
+  const q = ADM.q;
+  let list = !q ? ADM.users.slice() : ADM.users.filter(u =>
+    [u.email, u.name, u.sleeper_username].some(v => v && String(v).toLowerCase().includes(q)));
+  const col = ADM_COLS.find(c => c.key === ADM.sort) || ADM_COLS[5];
+  list.sort((a, b) => {
+    const x = col.val(a), y = col.val(b);
+    if (x == null && y == null) return 0;
+    if (x == null) return 1;
+    if (y == null) return -1;
+    const c = x < y ? -1 : x > y ? 1 : 0;
+    return c * ADM.dir || (a.email < b.email ? -1 : 1);
+  });
+  return list;
+}
+
+function renderAccounts() {
+  const all = ADM.users;
+  const week = all.filter(u => u.last_seen_at && Date.now() - u.last_seen_at < 7 * 864e5).length;
   document.getElementById('admin-count').textContent =
-    users.length + (users.length === 1 ? ' account' : ' accounts');
+    all.length + (all.length === 1 ? ' account' : ' accounts') + ' · ' + week + ' seen in the last 7 days';
 
   const body = document.getElementById('admin-body');
-  if (!users.length) {
-    body.innerHTML = '<div class="admin-empty">No accounts yet.</div>';
-    return;
-  }
+  if (!all.length) { body.innerHTML = '<div class="empty-state"><p>No accounts yet.</p></div>'; return; }
+  const list = admRows();
 
-  const rows = users.map(u => {
-    const verifiedBadge = u.email_verified
-      ? '<span class="badge ok">Verified</span>'
-      : '<span class="badge pend">Pending</span>';
-    const adminBadge = u.is_admin ? '<span class="badge admin">Site Lead</span>' : '';
-    const created = new Date(u.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  const head = ADM_COLS.map(c => {
+    const on = c.key === ADM.sort;
+    const arr = on ? (ADM.dir === 1 ? '▲' : '▼') : '↕';
+    return '<th class="' + (on ? 'on' : '') + '" onclick="admSort(' + jsArg(c.key) + ')">' + c.label + '<span class="arr">' + arr + '</span></th>';
+  }).join('') + '<th class="nosort"></th>';
+
+  const rows = list.map(u => {
+    const tags = (u.email_verified ? '<span class="adm-tag ok">Verified</span>' : '<span class="adm-tag pend">Pending</span>') +
+                 (u.is_admin ? '<span class="adm-tag lead">Site Lead</span>' : '');
+    let seen = '<span class="adm-none">never</span>';
+    if (u.last_seen_at) {
+      const fresh = Date.now() - u.last_seen_at < 864e5;
+      const login = u.last_login_at
+        ? '<span class="adm-sub" title="' + esc(admFull(u.last_login_at)) + '">signed in ' + (u.login_estimated ? '~' : '') + admDate(u.last_login_at) + '</span>'
+        : '';
+      seen = '<span class="' + (fresh ? 'adm-fresh' : '') + '" title="' + esc(admFull(u.last_seen_at)) + '">' + admAgo(u.last_seen_at) + '</span>' + login;
+    }
     return '<tr>' +
-      '<td>' + esc(u.email) + '</td>' +
-      '<td>' + esc(u.name || '—') + '</td>' +
-      '<td>' + esc(u.sleeper_username || '—') + '</td>' +
-      '<td>' + verifiedBadge + ' ' + adminBadge + '</td>' +
-      '<td>' + created + '</td>' +
-      '<td><button class="admin-del-btn" onclick="deleteUser(' + JSON.stringify(u.email) + ', this)">Delete</button></td>' +
+      '<td class="email">' + esc(u.email) + '</td>' +
+      '<td>' + (u.name ? esc(u.name) : '<span class="adm-none">—</span>') + '</td>' +
+      '<td>' + (u.sleeper_username ? esc(u.sleeper_username) : '<span class="adm-none">—</span>') + '</td>' +
+      '<td>' + tags + '</td>' +
+      '<td class="date" title="' + esc(admFull(u.created_at)) + '">' + admDate(u.created_at) + '</td>' +
+      '<td class="date">' + seen + '</td>' +
+      '<td><button class="adm-del" onclick="deleteUser(' + jsArg(u.email) + ', this)">Delete</button></td>' +
     '</tr>';
   }).join('');
 
-  body.innerHTML =
-    '<table class="accounts">' +
-      '<thead><tr><th>Email</th><th>Name</th><th>Sleeper</th><th>Status</th><th>Created</th><th></th></tr></thead>' +
-      '<tbody>' + rows + '</tbody>' +
-    '</table>';
+  body.innerHTML = '<div class="adm-wrap"><table class="adm-table ls-table">' +
+    '<thead><tr>' + head + '</tr></thead>' +
+    '<tbody>' + (rows || '<tr><td colspan="7" class="adm-none">No accounts match.</td></tr>') + '</tbody>' +
+  '</table></div>';
 }
 
 async function deleteUser(email, btn) {
