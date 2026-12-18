@@ -102,6 +102,9 @@
     .ta-propose-meta { font-size: 0.85rem; color: var(--brown-light); font-style: italic; margin-bottom: 12px; }
     .ta-propose-meta a { color: var(--gold-light); }
     .ta-propose-msg { font-size: 0.92rem; margin-bottom: 12px; }
+    .ta-timer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; font-size: 0.88rem; }
+    .ta-timer select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--brown-mid); background: var(--brown-dark); color: var(--cream); }
+    .ta-timer-err { color: var(--c-red); font-weight: 600; }
 
     /* ── Add 3rd team dropdown ── */
     .ta-addteam-wrap { position: relative; }
@@ -334,7 +337,7 @@
 
   <script src="/shared-nav.js?v=20261204"></script>
   <script src="/shared-core.js?v=20261209"></script>
-  <script src="/shared-utils.js?v=20261217"></script>
+  <script src="/shared-utils.js?v=20261218"></script>
   <script src="/league-engine.js?v=20261216"></script>
   <script src="/shared-auth.js?v=20261212"></script>
   <script>
@@ -379,6 +382,10 @@
   // "Propose in Sleeper" flow: null | {stage:'confirm'|'sending'|'sent'|'error', assets, tx?, msg?}.
   // `assets` is snapshotted when the confirm opens, so what sends is exactly what was shown.
   let _propose  = null;
+  // Offer timer (TRADE_TIMERS in shared-utils.js): '2d' by default every page load.
+  // _kick is the next kickoff once asked for: {loading} | {ms} | {err}.
+  let _tradeTimer = '2d';
+  let _kick = null;
   let _presetNote = '';     // assets from ?t= that couldn't be placed on this page
   // The open Sleeper offer this page was opened on (&x=), or null:
   // {tx, mine, rids, left}. mine = I sent it, so a replacement is a change rather than
@@ -1686,7 +1693,8 @@
   }
 
   // ── Propose in Sleeper ─────────────────────────────────────────────────────
-  // Sends the builder's trade as a real Sleeper offer (2-day expiry) through
+  // Sends the builder's trade as a real Sleeper offer (2-day expiry, or timed to the
+  // next kickoff — see timerHtml) through
   // shared-utils' sleeperProposeTrade. Sleeper leagues only, and only when the
   // signed-in user is one of the teams — Sleeper makes the token's owner the proposer.
 
@@ -1841,7 +1849,6 @@
           : '<div class="ta-summary-empty">Nothing</div>'}
       </div>`;
     }).join('');
-    const expiry = Math.floor(Date.now() / 1000) + SLEEPER_TRADE_EXPIRY_SECS;
     const o = _propose.offer;
     const replaceLine = !o ? '' : `<div class="ta-propose-msg">${o.mine
         ? 'Your original offer is withdrawn when this one is sent.'
@@ -1851,12 +1858,40 @@
       <div class="ta-propose-title">${!o ? 'Send this offer in Sleeper?' : o.mine ? 'Replace your offer with this one?' : 'Send this counter in Sleeper?'}</div>
       <div class="ta-propose-sides">${sides}</div>
       ${replaceLine}
-      <div class="ta-propose-meta">2-day exploding offer (expires ~${esc(fmtExpiry(expiry))}). The other manager${_teamIds.length > 2 ? 's are' : ' is'} notified right away, with a trade card in your DM — to take it back, withdraw it in Sleeper.</div>
+      ${timerHtml()}
+      <div class="ta-propose-meta">The other manager${_teamIds.length > 2 ? 's are' : ' is'} notified right away, with a trade card in your DM — to take it back, withdraw it in Sleeper.</div>
       <div class="ta-btn-row" style="margin-bottom:0;">
-        <button class="ta-btn" onclick="sendPropose()">✓ ${!o ? 'Send Offer' : o.mine ? 'Replace Offer' : 'Send Counter'}</button>
+        <button class="ta-btn" onclick="sendPropose()" ${timerExpiry().secs ? '' : 'disabled'}>✓ ${!o ? 'Send Offer' : o.mine ? 'Replace Offer' : 'Send Counter'}</button>
         <button class="ta-btn-secondary" onclick="closePropose()">Cancel</button>
       </div>
     </div>`;
+  }
+
+  // The confirm panel's timer row: a select plus when the offer would expire.
+  function timerExpiry() {
+    if (_tradeTimer !== 'kickoff') return tradeTimerExpiry('2d');
+    if (!_kick || _kick.loading) return { wait: true };
+    if (_kick.err) return { error: _kick.err };
+    return tradeTimerExpiry('kickoff', { kickoffMs: _kick.ms });
+  }
+  function timerHtml() {
+    const e = timerExpiry();
+    const opts = TRADE_TIMERS.map(t => `<option value="${t.id}" ${t.id === _tradeTimer ? 'selected' : ''}>${esc(t.label)}</option>`).join('');
+    const when = e.secs ? `expires ~${esc(fmtExpiry(e.secs))}`
+      : e.wait ? 'finding the next kickoff…'
+      : `<span class="ta-timer-err">${esc(e.error)}</span>`;
+    return `<div class="ta-timer"><label>Offer timer <select onchange="setTradeTimer(this.value)">${opts}</select></label><span>${when}</span></div>`;
+  }
+  function setTradeTimer(v) {
+    _tradeTimer = v === 'kickoff' ? 'kickoff' : '2d';
+    if (_tradeTimer === 'kickoff' && (!_kick || _kick.err)) {
+      _kick = { loading: true };
+      tradeLoadNextKickoff(API)
+        .then(ms => { _kick = ms ? { ms } : { err: 'No upcoming NFL game found to time the offer to' }; })
+        .catch(e => { _kick = { err: e.message }; })
+        .then(() => { if (_propose?.stage === 'confirm') renderTradeBuilder(); });
+    }
+    renderTradeBuilder();
   }
 
   function openPropose() {
@@ -1901,7 +1936,11 @@
         _offerNote = 'The original offer is no longer open in Sleeper, so anything you send from here is a new offer.';
         throw new Error('The original offer is no longer open — it was accepted, declined, withdrawn or has expired. Nothing was sent.');
       }
-      const tx = await sleeperProposeTrade({ apiBase: API, leagueId: lgId, assets, replaces: offer?.tx });
+      // The timer is resolved now, not when the panel opened: '2 days' counts from the send.
+      const kickoffMs = _tradeTimer === 'kickoff' ? await tradeLoadNextKickoff(API) : null;
+      const exp = tradeTimerExpiry(_tradeTimer, { kickoffMs });
+      if (!exp.secs) throw new Error(exp.error + '. Nothing was sent.');
+      const tx = await sleeperProposeTrade({ apiBase: API, leagueId: lgId, assets, replaces: offer?.tx, expiresAt: exp.secs });
       // Closed by that request; a later send from this page is a new offer. Read it back,
       // because an original left open could still be accepted alongside this one.
       let oldClosed = false;

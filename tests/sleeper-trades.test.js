@@ -9,7 +9,7 @@ const src = ['shared-core.js', 'shared-utils.js'].map(f => fs.readFileSync(path.
 let reply, sent;
 const fetchMock = async (url, init) => { sent = JSON.parse(init.body); return { ok: true, json: async () => reply }; };
 const T = new Function('window', 'document', 'location', 'localStorage', 'fetch',
-  src + '\nreturn { sleeperProposeTradeBody, sleeperProposeTrade, sleeperOpenTrade, sleeperOpenTrades, espnOpenTrades, tradeOffersWith, tradeFaab, tradeAssetsFromSleeperTx };')(
+  src + '\nreturn { sleeperProposeTradeBody, sleeperProposeTrade, sleeperOpenTrade, sleeperOpenTrades, espnOpenTrades, tradeOffersWith, tradeFaab, tradeAssetsFromSleeperTx, tradeNextKickoff, tradeTimerExpiry, TRADE_KICKOFF_LEAD_SECS };')(
   { addEventListener() {} }, { addEventListener() {}, querySelector: () => null, documentElement: {} }, { hostname: 'x', search: '' },
   { getItem: () => null, setItem() {} }, fetchMock);
 
@@ -72,4 +72,26 @@ test('ESPN: only unanswered, unexpired proposals, once each; cuts are not trade 
   assert.deepEqual(got[0].roster_ids, [4, 7]);
   assert.deepEqual(T.tradeAssetsFromSleeperTx(got[0]), [{ kind: 'player', pid: '10', from: 4, to: 7 }, { kind: 'player', pid: '11', from: 7, to: 4 }]);
   assert.deepEqual(T.espnOpenTrades({}), []);
+});
+
+test('next kickoff skips games that have started and picks the earliest ahead', () => {
+  const now = Date.parse('2026-12-19T15:00:00Z');
+  const games = [
+    { kickoff: '2026-12-19T13:00:00Z', state: 'post' },
+    { kickoff: '2026-12-20T18:00:00Z', state: 'pre' },
+    { kickoff: '2026-12-19T21:30:00Z', state: 'pre' },
+    { kickoff: '2026-12-19T14:59:00Z', state: 'pre' },   // stale 'pre' but already kicked off
+    { kickoff: '2026-12-19T20:00:00Z', state: 'in' },
+  ];
+  assert.strictEqual(T.tradeNextKickoff(games, now), Date.parse('2026-12-19T21:30:00Z'));
+  assert.strictEqual(T.tradeNextKickoff([{ kickoff: '2026-12-19T13:00:00Z', state: 'post' }], now), null);
+});
+
+test('kickoff timer expires 30 minutes before kickoff; 2 days is unchanged', () => {
+  const now = Date.parse('2026-12-19T15:00:00Z'), kick = Date.parse('2026-12-20T18:00:00Z');
+  assert.strictEqual(T.tradeTimerExpiry('kickoff', { nowMs: now, kickoffMs: kick }).secs, kick / 1000 - 30 * 60);
+  assert.strictEqual(T.tradeTimerExpiry('2d', { nowMs: now }).secs, now / 1000 + 2 * 86400);
+  assert.ok(T.tradeTimerExpiry('kickoff', { nowMs: now, kickoffMs: null }).error);
+  // 20 minutes out: too late, and never silently moved to a later game
+  assert.ok(T.tradeTimerExpiry('kickoff', { nowMs: now, kickoffMs: now + 20 * 60 * 1000 }).error);
 });

@@ -15,6 +15,8 @@ const MO = {
   offers: [],         // [{id, lgId, rid (their roster), assets, sel, note, status, msg, dm}]
   editId: null,
   confirm: false,
+  timer: '2d',        // TRADE_TIMERS id (shared-utils.js); '2d' every page load
+  kick: null,         // next kickoff once asked for: {loading} | {ms} | {err}
   building: false,
   sending: false, sendTotal: 0, sendDone: 0,
   err: '',
@@ -286,6 +288,10 @@ async function moSendAll() {
   const apiBase = GQL_URL.replace(/\/graphql$/, '');
   const token = S.token || undefined;
   const fresh = {};
+  let kickoffMs = null;
+  if (MO.timer === 'kickoff') {
+    try { kickoffMs = await tradeLoadNextKickoff(SH_API); } catch (e) { kickoffMs = null; }
+  }
   for (const [i, o] of batch.entries()) {
     if (i) await new Promise(r => setTimeout(r, MO_SEND_GAP_MS));
     o.status = 'sending'; moDraw();
@@ -301,7 +307,12 @@ async function moSendAll() {
         : !moOwnedPicks(f, a.from).some(p => p.season === String(a.season) && p.round === a.round && p.orig === a.orig));
       if (stale.length) throw new Error('No longer with the team sending them: ' + stale.map(a => moAssetLabel(d, a)).join(', '));
 
-      const tx = await sleeperProposeTrade({ apiBase, token, leagueId: o.lgId, assets: o.assets });
+      // Resolved per send: '2 days' counts from each offer, and a kickoff timer that has
+      // become too late mid-batch fails the rest instead of sending them.
+      const exp = tradeTimerExpiry(MO.timer, { kickoffMs });
+      if (!exp.secs) throw new Error(exp.error + '. Not sent.');
+      const tx = await sleeperProposeTrade({ apiBase, token, leagueId: o.lgId, assets: o.assets, expiresAt: exp.secs });
+      o.expires = tx.settings?.expires_at || exp.secs;
       o.status = 'sent'; o.sel = false;
       try {
         const rosterOwners = Object.fromEntries(f.rosters.map(r => [r.roster_id, r.owner_id]));
@@ -385,6 +396,35 @@ function moToggleAsset(id, key) {
 function moOpenConfirm() { if (!moSendable().length || !luCanWrite() || MO.sending) return; MO.confirm = true; moDraw(); }
 function moCancelConfirm() { MO.confirm = false; moDraw(); }
 
+// ── Offer timer ──
+function moTimerExpiry() {
+  if (MO.timer !== 'kickoff') return tradeTimerExpiry('2d');
+  if (!MO.kick || MO.kick.loading) return { wait: true };
+  if (MO.kick.err) return { error: MO.kick.err };
+  return tradeTimerExpiry('kickoff', { kickoffMs: MO.kick.ms });
+}
+const moFmtWhen = secs => new Date(secs * 1000).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+function moTimerHtml() {
+  const e = moTimerExpiry();
+  const opts = TRADE_TIMERS.map(t => `<option value="${t.id}" ${t.id === MO.timer ? 'selected' : ''}>${esc(t.label)}</option>`).join('');
+  const when = e.secs ? `expires ~${esc(moFmtWhen(e.secs))}`
+    : e.wait ? 'finding the next kickoff…'
+    : `<span style="color:var(--c-red);font-weight:600;">${esc(e.error)}</span>`;
+  return `<div class="mo-meta" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-style:normal;">
+    <label>Offer timer <select onchange="moSetTimer(this.value)">${opts}</select></label><span>${when}</span></div>`;
+}
+function moSetTimer(v) {
+  MO.timer = v === 'kickoff' ? 'kickoff' : '2d';
+  if (MO.timer === 'kickoff' && (!MO.kick || MO.kick.err)) {
+    MO.kick = { loading: true };
+    tradeLoadNextKickoff(SH_API)
+      .then(ms => { MO.kick = ms ? { ms } : { err: 'No upcoming NFL game found to time the offer to' }; })
+      .catch(e => { MO.kick = { err: e.message }; })
+      .then(() => { if (MO.confirm) moDraw(); });
+  }
+  moDraw();
+}
+
 // Player search — in sell mode only players on one of my rosters are suggested.
 async function moSearch() {
   const q = document.getElementById('mo-ps')?.value.trim().toLowerCase();
@@ -443,7 +483,7 @@ function moOfferHtml(o) {
   const status =
       o.status === 'queued'  ? '<div class="mo-status mo-meta">Queued…</div>'
     : o.status === 'sending' ? '<div class="mo-status mo-meta">Sending…</div>'
-    : o.status === 'sent'    ? `<div class="mo-status mo-ok">✓ Offer sent${o.dm?.ok ? ' · trade card DMed' : o.dm ? ` · ⚠ DM not sent (${esc(o.dm.msg)})` : ''}</div>`
+    : o.status === 'sent'    ? `<div class="mo-status mo-ok">✓ Offer sent${o.expires ? ` · expires ${esc(moFmtWhen(o.expires))}` : ''}${o.dm?.ok ? ' · trade card DMed' : o.dm ? ` · ⚠ DM not sent (${esc(o.dm.msg)})` : ''}</div>`
     : o.status === 'fail'    ? `<div class="mo-status mo-bad">✗ ${esc(o.msg)}</div>`
     : '';
   const cls = o.status === 'sent' ? ' sent' : o.status === 'fail' ? ' fail' : o.sel ? '' : ' off';
@@ -494,9 +534,10 @@ function moBarHtml() {
   if (MO.confirm) {
     return `<div class="mo-bar mo-bar-confirm" id="mo-bar">
       <div class="mo-offer-title">Send ${n} offer${s} in Sleeper?</div>
-      <div class="mo-meta">Each is a real 2-day exploding offer with a trade card DMed to the manager, who is notified right away. To take one back, withdraw it in Sleeper.${MO.mode === 'sell' ? ' Once one is accepted, he’s no longer yours to trade in the rest.' : ''}</div>
+      ${moTimerHtml()}
+      <div class="mo-meta">Each is a real exploding offer with a trade card DMed to the manager, who is notified right away. To take one back, withdraw it in Sleeper.${MO.mode === 'sell' ? ' Once one is accepted, he’s no longer yours to trade in the rest.' : ''}</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="setup-btn" style="min-height:34px;" onclick="moSendAll()">✓ Send ${n} offer${s}</button>
+        <button class="setup-btn" style="min-height:34px;" onclick="moSendAll()" ${moTimerExpiry().secs ? '' : 'disabled'}>✓ Send ${n} offer${s}</button>
         <button class="ghost-btn" onclick="moCancelConfirm()">Cancel</button>
       </div>
     </div>`;
@@ -538,7 +579,7 @@ function moDraw() {
     <div class="mo-intro">${sell
       ? 'Offer one of your players to every other manager in a league, each for a draft pick of the round you choose.'
       : 'Offer a draft pick of the round you choose to every manager who has a player, in every league he’s rostered in.'}
-      Every offer is a 2-day exploding offer with a trade card DM, and you review each one before anything sends.</div>`;
+      Every offer is an exploding offer (2 days, or timed to the next kickoff) with a trade card DM, and you review each one before anything sends.</div>`;
 
   // 1 · player
   html += step(1, sell ? 'Player you’re selling' : 'Player you want', MO.pid

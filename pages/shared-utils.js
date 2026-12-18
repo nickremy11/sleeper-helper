@@ -581,6 +581,65 @@ async function sleeperProposeTrade({ apiBase, leagueId, assets, token, expiresAt
   return tx;
 }
 
+// ── Offer timer ──
+// '2d' (the default, Sleeper's own "2 Days") or 'kickoff': the offer expires
+// TRADE_KICKOFF_LEAD_SECS before the next NFL game starts, so an offer sent on
+// Saturday morning dies before anyone's players lock and needs no manual pull.
+// Sleeper's propose_trade takes any unix time; its menu's presets are just a menu.
+const TRADE_KICKOFF_LEAD_SECS = 30 * 60;
+const TRADE_TIMERS = [
+  { id: '2d', label: '2 days' },
+  { id: 'kickoff', label: '30 min before next kickoff' },
+];
+
+// Earliest kickoff still ahead of `nowMs` in /api/espn/games rows, in ms, or null.
+// A game that has started (state 'in'/'post', or a kickoff in the past) never counts.
+function tradeNextKickoff(games, nowMs = Date.now()) {
+  let best = null;
+  for (const g of games || []) {
+    if (g?.state && g.state !== 'pre') continue;
+    const t = Date.parse(g?.kickoff);
+    if (!Number.isFinite(t) || t <= nowMs) continue;
+    if (best == null || t < best) best = t;
+  }
+  return best;
+}
+
+// The expires_at (unix seconds) for a timer, or {error} when it can't be honoured.
+// A kickoff timer never quietly moves to a later game: if the next game is too close,
+// that game's players are about to lock, which is exactly what the timer is for.
+function tradeTimerExpiry(timer, { nowMs = Date.now(), kickoffMs = null } = {}) {
+  if (timer !== 'kickoff') return { secs: Math.floor(nowMs / 1000) + SLEEPER_TRADE_EXPIRY_SECS };
+  if (!kickoffMs) return { error: 'No upcoming NFL game found to time the offer to' };
+  const secs = Math.floor(kickoffMs / 1000) - TRADE_KICKOFF_LEAD_SECS;
+  if (secs * 1000 < nowMs + 60 * 1000) return { error: 'The next game kicks off in under 31 minutes — too late for a kickoff timer' };
+  return { secs };
+}
+
+// The next kickoff, in ms (null = none this week or next, or not the regular season —
+// /api/espn/games only reads regular-season weeks). Memoised 5 min; throws when the
+// week or the schedule can't be read, so null always means "no game".
+let _tradeKickoffP = null, _tradeKickoffAt = 0;
+function tradeLoadNextKickoff(apiBase) {
+  if (_tradeKickoffP && Date.now() - _tradeKickoffAt < 5 * 60 * 1000) return _tradeKickoffP;
+  _tradeKickoffAt = Date.now();
+  _tradeKickoffP = (async () => {
+    const st = await fetch(`${apiBase}/sleeper/state/nfl`).then(r => r.ok ? r.json() : null).catch(() => null);
+    if (!st) throw new Error('Couldn’t read the NFL week');
+    if (st.season_type !== 'regular') return null;
+    const w0 = Math.max(1, Number(st.week) || 1);
+    for (let w = w0; w <= Math.min(w0 + 1, 18); w++) {
+      const rows = await fetch(`${apiBase}/espn/games?week=${w}&season=${st.season}`).then(r => r.ok ? r.json() : null).catch(() => null);
+      if (!Array.isArray(rows) || !rows.length) throw new Error('The NFL schedule didn’t load');
+      const k = tradeNextKickoff(rows);
+      if (k) return k;
+    }
+    return null;
+  })();
+  _tradeKickoffP.catch(() => { _tradeKickoffP = null; });
+  return _tradeKickoffP;
+}
+
 // Every offer of mine still open in one Sleeper league, sent or received. Throws when
 // Sleeper can't be read, so "none" always means none.
 const tradeOfferLive = tx => tx?.status === 'proposed'
