@@ -582,14 +582,16 @@ async function sleeperProposeTrade({ apiBase, leagueId, assets, token, expiresAt
 }
 
 // ── Offer timer ──
-// '2d' (the default, Sleeper's own "2 Days") or 'kickoff': the offer expires
-// TRADE_KICKOFF_LEAD_SECS before the next NFL game starts, so an offer sent on
-// Saturday morning dies before anyone's players lock and needs no manual pull.
-// Sleeper's propose_trade takes any unix time; its menu's presets are just a menu.
+// 'kickoff' (the default): the offer expires TRADE_KICKOFF_LEAD_SECS before the next
+// NFL game starts, so an offer sent on Saturday morning dies before anyone's players
+// lock and needs no manual pull. 'eod': 11:59 PM today in the browser's time zone.
+// '2d': Sleeper's own "2 Days". Sleeper's propose_trade takes any unix time (a
+// kickoff-timed offer was sent and confirmed 2026-12-18); its presets are just a menu.
 const TRADE_KICKOFF_LEAD_SECS = 30 * 60;
 const TRADE_TIMERS = [
-  { id: '2d', label: '2 days' },
-  { id: 'kickoff', label: '30 min before next kickoff' },
+  { id: 'kickoff', label: '30 min before kickoff' },
+  { id: 'eod',     label: 'End of today' },
+  { id: '2d',      label: '2 days' },
 ];
 
 // Earliest kickoff still ahead of `nowMs` in /api/espn/games rows, in ms, or null.
@@ -609,6 +611,11 @@ function tradeNextKickoff(games, nowMs = Date.now()) {
 // A kickoff timer never quietly moves to a later game: if the next game is too close,
 // that game's players are about to lock, which is exactly what the timer is for.
 function tradeTimerExpiry(timer, { nowMs = Date.now(), kickoffMs = null } = {}) {
+  if (timer === 'eod') {
+    const d = new Date(nowMs); d.setHours(23, 59, 0, 0);
+    if (d.getTime() < nowMs + 5 * 60 * 1000) return { error: 'Less than 5 minutes left in the day' };
+    return { secs: Math.floor(d.getTime() / 1000) };
+  }
   if (timer !== 'kickoff') return { secs: Math.floor(nowMs / 1000) + SLEEPER_TRADE_EXPIRY_SECS };
   if (!kickoffMs) return { error: 'No upcoming NFL game found to time the offer to' };
   const secs = Math.floor(kickoffMs / 1000) - TRADE_KICKOFF_LEAD_SECS;
@@ -638,6 +645,63 @@ function tradeLoadNextKickoff(apiBase) {
   })();
   _tradeKickoffP.catch(() => { _tradeKickoffP = null; });
   return _tradeKickoffP;
+}
+
+// One page's timer choice, shared by the Trade Analyzer and Mass Offers.
+// Starts on 'kickoff'; while the user hasn't picked one themselves, a kickoff timer
+// that can't be honoured (no game ahead — playoffs, offseason — or too close)
+// drops to '2d' with a note rather than leaving Send disabled. A timer the user
+// picked is never changed for them. onChange redraws the host.
+function tradeTimerCtl(apiBase, onChange) {
+  const c = { timer: 'kickoff', picked: false, kick: null, note: '' };
+  const fallBack = () => {
+    const e = c.expiry();
+    if (c.picked || c.timer !== 'kickoff' || !e.error) return;
+    c.note = e.error + ' — using 2 days.';
+    c.timer = '2d';
+  };
+  c.ensure = () => {
+    if (c.timer !== 'kickoff') return;
+    if (c.kick && !c.kick.err) { fallBack(); return; }
+    if (c.kick?.loading) return;
+    c.kick = { loading: true };
+    tradeLoadNextKickoff(apiBase)
+      .then(ms => { c.kick = ms ? { ms } : { err: 'No upcoming NFL game found to time the offer to' }; })
+      .catch(e => { c.kick = { err: e.message }; })
+      .then(() => { fallBack(); onChange?.(); });
+  };
+  c.set = v => {
+    c.timer = TRADE_TIMERS.some(t => t.id === v) ? v : 'kickoff';
+    c.picked = true; c.note = '';
+    if (c.timer === 'kickoff' && c.kick?.err) c.kick = null;   // asked again: retry the read
+    c.ensure();
+    onChange?.();
+  };
+  // {secs} | {wait} | {error}
+  c.expiry = () => {
+    if (c.timer !== 'kickoff') return tradeTimerExpiry(c.timer);
+    if (!c.kick || c.kick.loading) return { wait: true };
+    if (c.kick.err) return { error: c.kick.err };
+    return tradeTimerExpiry('kickoff', { kickoffMs: c.kick.ms });
+  };
+  // At send: re-reads the kickoff (memoised) so the time is current, not the panel's.
+  c.resolve = async () => {
+    const kickoffMs = c.timer === 'kickoff' ? await tradeLoadNextKickoff(apiBase) : null;
+    return tradeTimerExpiry(c.timer, { kickoffMs });
+  };
+  // The select + when it expires. `onchange` is the host's handler expression, given the value as `this.value`.
+  c.html = ({ onchange, cls = '', errStyle = 'color:var(--c-red);font-weight:600;' } = {}) => {
+    const e = c.expiry();
+    const fmt = secs => new Date(secs * 1000).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const opts = TRADE_TIMERS.map(t => `<option value="${t.id}" ${t.id === c.timer ? 'selected' : ''}>${esc(t.label)}</option>`).join('');
+    const when = e.secs ? `expires ~${esc(fmt(e.secs))}`
+      : e.wait ? 'finding the next kickoff…'
+      : `<span style="${errStyle}">${esc(e.error)}</span>`;
+    return `<div class="${cls}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <label>Offer timer <select onchange="${onchange}">${opts}</select></label><span>${when}</span>
+      ${c.note ? `<span style="opacity:.8;">${esc(c.note)}</span>` : ''}</div>`;
+  };
+  return c;
 }
 
 // Every offer of mine still open in one Sleeper league, sent or received. Throws when

@@ -9,7 +9,7 @@ const src = ['shared-core.js', 'shared-utils.js'].map(f => fs.readFileSync(path.
 let reply, sent;
 const fetchMock = async (url, init) => { sent = JSON.parse(init.body); return { ok: true, json: async () => reply }; };
 const T = new Function('window', 'document', 'location', 'localStorage', 'fetch',
-  src + '\nreturn { sleeperProposeTradeBody, sleeperProposeTrade, sleeperOpenTrade, sleeperOpenTrades, espnOpenTrades, tradeOffersWith, tradeFaab, tradeAssetsFromSleeperTx, tradeNextKickoff, tradeTimerExpiry, TRADE_KICKOFF_LEAD_SECS };')(
+  src + '\nreturn { sleeperProposeTradeBody, sleeperProposeTrade, sleeperOpenTrade, sleeperOpenTrades, espnOpenTrades, tradeOffersWith, tradeFaab, tradeAssetsFromSleeperTx, tradeNextKickoff, tradeTimerExpiry, TRADE_KICKOFF_LEAD_SECS, TRADE_TIMERS };')(
   { addEventListener() {} }, { addEventListener() {}, querySelector: () => null, documentElement: {} }, { hostname: 'x', search: '' },
   { getItem: () => null, setItem() {} }, fetchMock);
 
@@ -94,4 +94,11 @@ test('kickoff timer expires 30 minutes before kickoff; 2 days is unchanged', () 
   assert.ok(T.tradeTimerExpiry('kickoff', { nowMs: now, kickoffMs: null }).error);
   // 20 minutes out: too late, and never silently moved to a later game
   assert.ok(T.tradeTimerExpiry('kickoff', { nowMs: now, kickoffMs: now + 20 * 60 * 1000 }).error);
+});
+
+test('end of today is 11:59 PM local; kickoff is the default option', () => {
+  const now = new Date(2026, 11, 19, 9, 0).getTime();
+  assert.strictEqual(T.tradeTimerExpiry('eod', { nowMs: now }).secs * 1000, new Date(2026, 11, 19, 23, 59).getTime());
+  assert.ok(T.tradeTimerExpiry('eod', { nowMs: new Date(2026, 11, 19, 23, 56).getTime() }).error);
+  assert.deepStrictEqual(T.TRADE_TIMERS.map(t => t.id), ['kickoff', 'eod', '2d']);
 });
