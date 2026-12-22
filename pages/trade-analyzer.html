@@ -499,7 +499,22 @@
     const ranks = taRanked() ? MRB.index : {};
     const pool = lineupPool(pids, players, pid => rankLineupVal(ranks[String(pid)]?.overall,
       src.projMap ? computeProjPts(src.projMap[pid], scoringSettings) : (fcMap[pid] ?? 0) / 100));
+    // By My Ranks, a superflex slot takes a QB whenever the roster has a starting
+    // QB left for it: every QB projected over TA_SF_QB_MIN a week for the rest of
+    // the season (taRosPpg) ranks above every non-QB, keeping its order among QBs.
+    // With no projections at all, every QB counts as a starter.
+    if (taRanked() && rp.includes('SUPER_FLEX'))
+      for (const p of pool) if (p.pos === 'QB' && (taRosPpg(p.pid, src) ?? Infinity) > TA_SF_QB_MIN) p.pts += 2e6;
     return pickOptimalLineup(pool, rp);
+  }
+  const TA_SF_QB_MIN = 5;
+  // Average projected points over the weeks still to play (src.rosMaps), counting
+  // only weeks he has a projection for, so a bye doesn't drag it down. null = no data.
+  function taRosPpg(pid, src) {
+    const maps = src.rosMaps || [];
+    if (!maps.length) return null;
+    const pts = maps.map(m => m?.[pid] ? computeProjPts(m[pid], _rawData.scoringSettings) : null).filter(v => v != null && v !== 0);
+    return pts.length ? pts.reduce((a, b) => a + b, 0) / pts.length : 0;
   }
   function lineupSrcNote(src) {
     if (taRanked()) return `by My Ranks${MRB.sourceLabel ? ' · ' + MRB.sourceLabel : ''}`;
@@ -1038,6 +1053,10 @@
       : futureWeeks.length === 0 && powerBefore
         ? { week: _simData.pp.weeks[0], projMap: _simData.pp.proj[0] }
         : { week: null, projMap: null };
+    // Rest-of-season weekly projections, for who counts as a starting QB in SF.
+    lineupSrc.rosMaps = futureWeeks.length
+      ? futureWeeks.map(w => projectionsByWeek[w]).filter(m => m && Object.keys(m).length)
+      : (_simData.pp?.proj || []).filter(m => m && Object.keys(m).length);
 
     const perTeam = _teamIds.map((rid, sideIdx) => {
       const orig  = beforeBySide[sideIdx];
