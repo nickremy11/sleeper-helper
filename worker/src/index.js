@@ -1348,10 +1348,17 @@ async function handleProxy(url, env) {
 
   // cacheTtlByStatus, not cacheTtl: only a 200 is kept at the edge, so a
   // Sleeper 404/5xx is never pinned for the TTL.
-  const upstream = await fetch(`${SLEEPER_BASE}${path}${url.search}`, {
+  const get = () => fetch(`${SLEEPER_BASE}${path}${url.search}`, {
     headers: { 'User-Agent': 'sleeper-helper/1.0 (helper.ffhistorian.com)' },
     ...(rule?.edge ? { cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': rule.edge, '300-599': 0 } } } : {}),
   });
+  let upstream = await get();
+  // Sleeper answers a burst of league reads with the odd 404 (and 429/5xx) for a
+  // league that exists — a second ask a moment later gets it. One retry.
+  if (upstream.status === 404 || upstream.status === 429 || upstream.status >= 500) {
+    await new Promise(r => setTimeout(r, 250));
+    upstream = await get();
+  }
   const body   = await upstream.text();
   const status = upstream.ok ? 200 : upstream.status;
 

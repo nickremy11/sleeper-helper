@@ -41,6 +41,23 @@ async function renderLeagueSummaries() {
   }
 }
 
+// Leagues read at once by lsLoadData (each also fans out a read per week).
+const LS_FETCH_LIMIT = 8;
+
+// Leagues whose rosters couldn't be read even after retries: named above the
+// table with a Retry, instead of a silent row of dashes.
+async function lsRetryFailed() {
+  const ids = [...(LS.failed || [])];
+  if (!ids.length) return;
+  LS.retrying = true; lsDrawTable();
+  try { await lsLoadData({ only: ids }); } catch (_) {}
+  LS.retrying = false;
+  lsDrawTable();
+  // Odds for the ones that came back (cached leagues aren't re-simulated).
+  const got = ids.filter(id => LS.leagueData[id]);
+  if (got.length) lsEnsureOddsFor(got).then(() => lsDrawTable()).catch(() => {});
+}
+
 // opts.only: just these league ids (MFL leagues that arrived after a load).
 async function lsLoadData(opts = {}) {
   await getNflState();
@@ -48,13 +65,16 @@ async function lsLoadData(opts = {}) {
   const lgs = opts.only ? S.leagues.filter(l => opts.only.includes(l.league_id)) : S.leagues;
   // loadUser() fires the league-detail fetches without awaiting them, but banked
   // weeks (median games), the recap filters and the sim all read settings.
-  await Promise.all(lgs
-    .filter(lg => lg.source !== 'espn' && !S.leagueDetails[lg.league_id])
-    .map(lg => api('/league/' + lg.league_id).then(dd => { if (dd) S.leagueDetails[lg.league_id] = dd; }).catch(() => {})));
-  await Promise.allSettled(lgs.map(async lg => {
+  // Capped and retried: ~80 leagues fired at once get spurious 404s back from
+  // Sleeper, and each one used to leave a league blank with no message.
+  await mapLimit(lgs.filter(lg => lg.source !== 'espn' && !S.leagueDetails[lg.league_id]), LS_FETCH_LIMIT,
+    lg => apiRetry('/league/' + lg.league_id).then(dd => { if (dd) S.leagueDetails[lg.league_id] = dd; }).catch(() => {}));
+  if (!opts.only) LS.failed = new Set();
+  await mapLimit(lgs, LS_FETCH_LIMIT, async lg => {
     if (lg.source === 'espn') return lsLoadEspnLeague(lg);
     try {
-      const rosters = await api('/league/' + lg.league_id + '/rosters');
+      const rosters = await apiRetry('/league/' + lg.league_id + '/rosters');
+      LS.failed?.delete(lg.league_id);
       if (!rosters?.length) return;
       const mine = rosters.find(r => r.owner_id === S.userId);
       if (!mine) return;
@@ -100,17 +120,17 @@ async function lsLoadData(opts = {}) {
         banked: Math.round(played / (median ? 2 : 1)),
         weekly: {},
       };
-    } catch(_) {}
-  }));
+    } catch(_) { LS.failed?.add(lg.league_id); }
+  });
   // Per-week results + all-play (Sleeper — ESPN builds its own in lsLoadEspnLeague
   // from the schedule it already fetched)
-  await Promise.allSettled(lgs.map(async lg => {
+  await mapLimit(lgs, LS_FETCH_LIMIT, async lg => {
     if (lg.source === 'espn') return;
     const d = LS.leagueData[lg.league_id];
     if (!d) return;
     d.weekly = await lsLoadWeekly(lg.league_id, d);
     lsApplyApTotals(d);
-  }));
+  });
   // ESPN leagues append to S.leagues whenever they finish loading, and the list above
   // was read long ago. Pick up any that landed during this load: loadEspnLeagues()
   // only backfills once LS.loaded is set, so nothing else would ever fill them in.
@@ -232,7 +252,7 @@ function lsWeekResult(rows, myRid, median) {
 async function lsLoadWeekly(lgId, d) {
   const weekly = {};
   const res = await Promise.allSettled(
-    Array.from({ length: d.banked }, (_, i) => api('/league/' + lgId + '/matchups/' + (i + 1)))
+    Array.from({ length: d.banked }, (_, i) => apiRetry('/league/' + lgId + '/matchups/' + (i + 1)))
   );
   res.forEach((r, i) => {
     if (r.status !== 'fulfilled' || !Array.isArray(r.value)) return;
@@ -1589,6 +1609,16 @@ async function lsSetContending(lgId, on, el) {
   lsDrawTable();
 }
 
+function lsFailedHtml() {
+  const bad = S.leagues.filter(lg => LS.failed?.has(lg.league_id) && !LS.leagueData[lg.league_id]);
+  if (!bad.length) return '';
+  const names = bad.map(lg => esc(lg.name || 'Unnamed')).join(', ');
+  return `<div class="ls-failed" style="margin:8px 0;font-size:0.8rem;color:var(--c-red);">
+    Sleeper didn't answer for ${bad.length} league${bad.length === 1 ? '' : 's'} (${names}).
+    <button class="ghost-btn" style="margin-left:6px;" onclick="lsRetryFailed()" ${LS.retrying ? 'disabled' : ''}>${LS.retrying ? 'Retrying…' : '↻ Retry'}</button>
+  </div>`;
+}
+
 function lsDrawTable() {
   // lsSimulateAllLeagues() redraws as it progresses; when the Scout tab drives
   // the simulation there is no Summaries table on screen.
@@ -1784,6 +1814,7 @@ function lsDrawTable() {
       </div>
     </div>
     ${oddsErr}
+    ${lsFailedHtml()}
     <div class="ls-legend">${LS_SEED_MARKS.map(m => `<span><i class="ls-seed ls-seed-${m.key}">#</i>${m.lbl}</span>`).join('')}</div>
     <div style="overflow-x:auto;">
       <table class="ls-table">${thead}${tbody}</table>

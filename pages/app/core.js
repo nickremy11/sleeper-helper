@@ -155,6 +155,30 @@ async function api(path) {
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
 }
+// api() that tries again. A burst of reads across ~80 leagues gets the odd
+// spurious 404/429/5xx back from Sleeper; one failed read used to drop a whole
+// league from League Summaries without a word.
+async function apiRetry(path, tries = 3) {
+  for (let i = 1; ; i++) {
+    try { return await api(path); }
+    catch (e) { if (i >= tries) throw e; await new Promise(r => setTimeout(r, 400 * i)); }
+  }
+}
+// Run fn over items, at most `limit` at a time. Results in input order,
+// shaped like Promise.allSettled's.
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      try { out[i] = { status: 'fulfilled', value: await fn(items[i], i) }; }
+      catch (e) { out[i] = { status: 'rejected', reason: e }; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
 // A league's managers, fetched once per session and shared by every tool that
 // needs names (Players lookup, Trade Partners' autocomplete, Open Trades…).
 // A failed read isn't cached, so the next caller retries.
