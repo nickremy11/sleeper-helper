@@ -305,7 +305,7 @@ async function moSendAll() {
       // Resolved per send: '2 days' counts from each offer, and a kickoff timer that has
       // become too late mid-batch fails the rest instead of sending them.
       let exp;
-      try { exp = await MO.timer.resolve(); } catch (e) { exp = { error: e.message }; }
+      try { exp = await MO.timer.resolve(o.assets); } catch (e) { exp = { error: e.message }; }
       if (!exp.secs) throw new Error(exp.error + '. Not sent.');
       const tx = await sleeperProposeTrade({ apiBase, token, leagueId: o.lgId, assets: o.assets, expiresAt: exp.secs });
       o.expires = tx.settings?.expires_at || exp.secs;
@@ -392,7 +392,7 @@ function moToggleAsset(id, key) {
 function moOpenConfirm() {
   if (!moSendable().length || !luCanWrite() || MO.sending) return;
   MO.confirm = true;
-  MO.timer ||= tradeTimerCtl(SH_API, () => { if (MO.confirm) moDraw(); });
+  MO.timer ||= tradeTimerCtl(SH_API, () => { if (MO.confirm) moDraw(); }, pid => S.players[pid]?.team || null);
   MO.timer.ensure();
   moDraw();
 }
@@ -400,7 +400,7 @@ function moCancelConfirm() { MO.confirm = false; moDraw(); }
 
 // ── Offer timer ── (tradeTimerCtl in shared-utils.js; 30 min before kickoff by default)
 const moFmtWhen = secs => new Date(secs * 1000).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-function moTimerHtml() { return MO.timer ? MO.timer.html({ onchange: 'moSetTimer(this.value)', cls: 'mo-meta' }) : ''; }
+function moTimerHtml() { return MO.timer ? MO.timer.html({ onchange: 'moSetTimer(this.value)', cls: 'mo-meta', trades: moSendable().map(o => o.assets) }) : ''; }
 function moSetTimer(v) { MO.timer?.set(v); }
 
 // Player search — in sell mode only players on one of my rosters are suggested.
@@ -515,7 +515,7 @@ function moBarHtml() {
       ${moTimerHtml()}
       <div class="mo-meta">Each is a real exploding offer with a trade card DMed to the manager, who is notified right away. To take one back, withdraw it in Sleeper.${MO.mode === 'sell' ? ' Once one is accepted, he’s no longer yours to trade in the rest.' : ''}</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="setup-btn" style="min-height:34px;" onclick="moSendAll()" ${MO.timer?.expiry().secs ? '' : 'disabled'}>✓ Send ${n} offer${s}</button>
+        <button class="setup-btn" style="min-height:34px;" onclick="moSendAll()" ${MO.timer?.ready(moSendable().map(o => o.assets)) ? '' : 'disabled'}>✓ Send ${n} offer${s}</button>
         <button class="ghost-btn" onclick="moCancelConfirm()">Cancel</button>
       </div>
     </div>`;
@@ -557,7 +557,7 @@ function moDraw() {
     <div class="mo-intro">${sell
       ? 'Offer one of your players to every other manager in a league, each for a draft pick of the round you choose.'
       : 'Offer a draft pick of the round you choose to every manager who has a player, in every league he’s rostered in.'}
-      Every offer is an exploding offer (30 min before kickoff by default, or end of today / 2 days) with a trade card DM, and you review each one before anything sends.</div>`;
+      Every offer is an exploding offer (by default 30 min before the first kickoff of a player in it; or end of today / 2 days) with a trade card DM, and you review each one before anything sends.</div>`;
 
   // 1 · player
   html += step(1, sell ? 'Player you’re selling' : 'Player you want', MO.pid

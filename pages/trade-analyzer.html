@@ -336,7 +336,7 @@
 
   <script src="/shared-nav.js?v=20261204"></script>
   <script src="/shared-core.js?v=20261209"></script>
-  <script src="/shared-utils.js?v=20261218b"></script>
+  <script src="/shared-utils.js?v=20261222"></script>
   <script src="/league-engine.js?v=20261216"></script>
   <script src="/shared-auth.js?v=20261212"></script>
   <script>
@@ -1859,21 +1859,23 @@
       ${timerHtml()}
       <div class="ta-propose-meta">The other manager${_teamIds.length > 2 ? 's are' : ' is'} notified right away, with a trade card in your DM — to take it back, withdraw it in Sleeper.</div>
       <div class="ta-btn-row" style="margin-bottom:0;">
-        <button class="ta-btn" onclick="sendPropose()" ${_timer?.expiry().secs ? '' : 'disabled'}>✓ ${!o ? 'Send Offer' : o.mine ? 'Replace Offer' : 'Send Counter'}</button>
+        <button class="ta-btn" onclick="sendPropose()" ${_timer?.expiryFor(_propose.assets).secs ? '' : 'disabled'}>✓ ${!o ? 'Send Offer' : o.mine ? 'Replace Offer' : 'Send Counter'}</button>
         <button class="ta-btn-secondary" onclick="closePropose()">Cancel</button>
       </div>
     </div>`;
   }
 
   // The confirm panel's timer row (tradeTimerCtl in shared-utils.js).
-  function timerHtml() { return _timer ? _timer.html({ onchange: 'setTradeTimer(this.value)', cls: 'ta-timer' }) : ''; }
+  function timerHtml() { return _timer ? _timer.html({ onchange: 'setTradeTimer(this.value)', cls: 'ta-timer', trades: [_propose?.assets || []] }) : ''; }
+  // A player's NFL team, for the kickoff timer (allPlayers carries K / DEF too).
+  const taTeamOf = pid => _rawData?.allPlayers?.[pid]?.team || _rawData?.players?.[pid]?.team || null;
   function setTradeTimer(v) { _timer?.set(v); }
 
   function openPropose() {
     const assets = currentTradeAssets();
     if (!assets.length || proposeBlocker(assets)) return;
     _propose = { stage: 'confirm', assets, offer: offerToReplace() };
-    _timer ||= tradeTimerCtl(API, () => { if (_propose?.stage === 'confirm') renderTradeBuilder(); });
+    _timer ||= tradeTimerCtl(API, () => { if (_propose?.stage === 'confirm') renderTradeBuilder(); }, taTeamOf);
     _timer.ensure();
     renderTradeBuilder();
   }
@@ -1914,7 +1916,7 @@
         throw new Error('The original offer is no longer open — it was accepted, declined, withdrawn or has expired. Nothing was sent.');
       }
       // The timer is resolved now, not when the panel opened: '2 days' counts from the send.
-      const exp = await _timer.resolve();
+      const exp = await _timer.resolve(assets);
       if (!exp.secs) throw new Error(exp.error + '. Nothing was sent.');
       const tx = await sleeperProposeTrade({ apiBase: API, leagueId: lgId, assets, replaces: offer?.tx, expiresAt: exp.secs });
       // Closed by that request; a later send from this page is a new offer. Read it back,

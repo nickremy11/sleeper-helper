@@ -9,7 +9,7 @@ const src = ['shared-core.js', 'shared-utils.js'].map(f => fs.readFileSync(path.
 let reply, sent;
 const fetchMock = async (url, init) => { sent = JSON.parse(init.body); return { ok: true, json: async () => reply }; };
 const T = new Function('window', 'document', 'location', 'localStorage', 'fetch',
-  src + '\nreturn { sleeperProposeTradeBody, sleeperProposeTrade, sleeperOpenTrade, sleeperOpenTrades, espnOpenTrades, tradeOffersWith, tradeFaab, tradeAssetsFromSleeperTx, tradeNextKickoff, tradeTimerExpiry, TRADE_KICKOFF_LEAD_SECS, TRADE_TIMERS };')(
+  src + '\nreturn { sleeperProposeTradeBody, sleeperProposeTrade, sleeperOpenTrade, sleeperOpenTrades, espnOpenTrades, tradeOffersWith, tradeFaab, tradeAssetsFromSleeperTx, tradeNextKickoff, tradeTimerExpiry, TRADE_KICKOFF_LEAD_SECS, TRADE_TIMERS, tradeTeams, tradeTeamsKickoff };')(
   { addEventListener() {} }, { addEventListener() {}, querySelector: () => null, documentElement: {} }, { hostname: 'x', search: '' },
   { getItem: () => null, setItem() {} }, fetchMock);
 
@@ -101,4 +101,24 @@ test('end of today is 11:59 PM local; kickoff is the default option', () => {
   assert.strictEqual(T.tradeTimerExpiry('eod', { nowMs: now }).secs * 1000, new Date(2026, 11, 19, 23, 59).getTime());
   assert.ok(T.tradeTimerExpiry('eod', { nowMs: new Date(2026, 11, 19, 23, 56).getTime() }).error);
   assert.deepStrictEqual(T.TRADE_TIMERS.map(t => t.id), ['kickoff', 'eod', '2d']);
+});
+
+test('kickoff timer follows the first game of a player in the trade, not the next game overall', () => {
+  const now = Date.parse('2026-12-19T15:00:00Z');
+  const wk = [
+    { home: 'PHI', away: 'SEA', kickoff: '2026-12-19T22:00:00Z', state: 'pre' },   // Saturday, nobody in the trade
+    { home: 'BUF', away: 'CHI', kickoff: '2026-12-20T18:00:00Z', state: 'pre' },
+    { home: 'KC',  away: 'DEN', kickoff: '2026-12-21T01:20:00Z', state: 'pre' },
+    { home: 'DAL', away: 'NYG', kickoff: '2026-12-18T01:15:00Z', state: 'post' },  // Thursday, already played
+  ];
+  const next = [{ home: 'DAL', away: 'WAS', kickoff: '2026-12-25T18:00:00Z', state: 'pre' }];
+  const teamOf = pid => ({ a: 'KC', b: 'CHI', c: 'DAL' })[pid];
+  const trade = [{ kind: 'player', pid: 'a' }, { kind: 'player', pid: 'b' }, { kind: 'pick', season: '2027', round: 1 }];
+  assert.strictEqual(T.tradeTeamsKickoff([wk, next], T.tradeTeams(trade, teamOf), now), Date.parse('2026-12-20T18:00:00Z'));
+  // a player whose game this week is over times to his next-week game
+  assert.strictEqual(T.tradeTeamsKickoff([wk, next], T.tradeTeams([{ kind: 'player', pid: 'c' }], teamOf), now), Date.parse('2026-12-25T18:00:00Z'));
+  // picks only: nothing to time to
+  assert.strictEqual(T.tradeTeamsKickoff([wk, next], T.tradeTeams([trade[2]], teamOf), now), null);
+  // a DEF's pid is its team
+  assert.deepStrictEqual([...T.tradeTeams([{ kind: 'player', pid: 'BUF' }], () => null)], ['BUF']);
 });
