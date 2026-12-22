@@ -70,7 +70,10 @@ async function dashLineups(regular) {
   try {
     const lineups = await luEnsureLineupData();
     if (!lineups.length) return fill(dashLine('No active lineups found.', 'dim'));
-    const rows = lineups.map(fix => ({ fix, s: luLineupStatus(fix) }));
+    // Playoff weeks: a lineup on a bye, or on a team out of the winners bracket
+    // (loser's bracket, consolation), can't change the title — leave it out.
+    const idle = lineups.filter(f => f._po === 'bye' || f._po === 'out');
+    const rows = lineups.filter(f => !idle.includes(f)).map(fix => ({ fix, s: luLineupStatus(fix) }));
     const bad  = rows.filter(r => r.s.level === 'bad');
     const warn = rows.filter(r => r.s.level === 'warn');
     const caution = rows.filter(r => r.s.level === 'caution');
@@ -87,7 +90,9 @@ async function dashLineups(regular) {
     const more = flagged.length > 6 ? dashLine(`+ ${flagged.length - 6} more`, 'dim') : '';
     const chopped = (LU.chopped || []).length
       ? dashLine(`🪓 Chopped from ${LU.chopped.map(c => esc(c.leagueName)).join(', ')} — not counted`, 'dim') : '';
-    fill(stat + (list.length ? list.join('') + more : dashLine('Every lineup is set. ✓', 'good')) + chopped);
+    const nBye = idle.filter(f => f._po === 'bye').length, nOut = idle.length - nBye;
+    const skipped = idle.length ? dashLine(`Not counted: ${[nBye ? `${nBye} on a playoff bye` : '', nOut ? `${nOut} out of the title race` : ''].filter(Boolean).join(', ')}`, 'dim') : '';
+    fill(stat + (list.length ? list.join('') + more : dashLine(rows.length ? 'Every lineup is set. ✓' : 'No lineups still playing for a title this week.', rows.length ? 'good' : 'dim')) + chopped + skipped);
   } catch (e) { fill(dashLine('Couldn’t load lineups: ' + esc(e.message), 'bad')); }
 }
 

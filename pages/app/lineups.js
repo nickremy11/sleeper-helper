@@ -3167,6 +3167,16 @@ async function luLoadEspnLineup(lg, week) {
   // everyone off one scale with no caller branching. Skipped entirely when the
   // roster pull fell back to Sleeper's numbers (_espnProj null) — then the FA watch
   // reads Sleeper projections for both sides, which is equally comparable.
+  // Playoff weeks: still playing for the title? Schedule only read once past the regular season.
+  const regWeeks = d.settings?.scheduleSettings?.matchupPeriodCount;
+  let po = null;
+  if (regWeeks && week > regWeeks) {
+    const sr = await fetch(`/api/espn/fantasy/${espnId}?view=mMatchupScore&seasonId=${season}`, { credentials: 'include' })
+      .then(x => x.ok ? x.json() : null).catch(() => null);
+    po = espnPlayoffLineupState({ schedule: sr?.schedule, regWeeks, week, teamId: myTeam.id,
+      seed: myTeam.playoffSeed, playoffTeams: d.settings?.scheduleSettings?.playoffTeamCount });
+  }
+
   const espnProj = await luFetchEspnProjections(espnId, season, week, espnIdToPid);
   if (espnProj) Object.assign(espnProj, (await luFetchEspnFreeAgents(espnId, season, week, seasonAvg)) || {});
   ESPN_SEASON_AVG.set(scoringSettings, seasonAvg);
@@ -3183,6 +3193,7 @@ async function luLoadEspnLineup(lg, week) {
     _pts: Object.keys(weekPts).length ? weekPts : null,
     _espnProj: espnProj,
     _espnIr: espnIr,
+    _po: po,
     _espn: true,               // read-only: never written back, never bulk-applied
   };
 }
@@ -3268,14 +3279,23 @@ async function luEnsureLineupData(force = false) {
       // players_points rides along on that same matchup object — what each player
       // has ACTUALLY scored this week, already in the league's own scoring. Free,
       // and the only place this app can read a live weekly score.
-      let weekPts = null;
+      let weekPts = null, mm = null;
       try {
         const matchups = await api('/league/' + lg.league_id + '/matchups/' + w + '?_=' + Date.now());
-        const mm = matchups?.find(m => m.roster_id === mine.roster_id);
+        mm = matchups?.find(m => m.roster_id === mine.roster_id);
         if (mm?.starters?.length === rosterPositions.length) starters = mm.starters;
         if (mm?.players_points && typeof mm.players_points === 'object') weekPts = mm.players_points;
       } catch(_) {}
       if (!starters.length || starters.length !== rosterPositions.length) return null;
+
+      // Playoff weeks: am I still playing for the title this week? (Home skips byes and
+      // teams out of the winners bracket.) The bracket is only read once the playoffs start.
+      const poStart = Number(detail?.settings?.playoff_week_start) || 0;
+      let po = null;
+      if (poStart && w >= poStart && mm) {
+        const bracket = await api('/league/' + lg.league_id + '/winners_bracket').catch(() => null);
+        po = playoffLineupState({ start: poStart, week: w, matchup: mm, bracket, rid: mine.roster_id });
+      }
 
       return {
         leagueName: lg.name, leagueId: lg.league_id, rosterId: mine.roster_id,
@@ -3287,6 +3307,7 @@ async function luEnsureLineupData(force = false) {
         rostered: Object.keys(owned).length >= (rosters || []).length * 8 / copies ? rostered : null,
         _redraft: rsLeagueCategory(lg.league_id) === 'redraft',
         _pts: weekPts,             // {pid: points scored this week} — see luActualPts
+        _po: po,                   // playoff week: 'alive' | 'bye' | 'out' | null — see playoffLineupState
         ...(lg.source === 'mfl' ? { _mfl: true } : lg.source === 'yahoo' ? { _yahoo: true } : {}),   // read-only — see luReadOnly
       };
     } catch(_) { return null; }

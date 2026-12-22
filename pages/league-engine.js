@@ -693,6 +693,41 @@ function estimatePickSlots({ rosters, bracket, playoffTeams }) {
   return { slots, playoffIds };
 }
 
+// Does my lineup matter this playoff week? → 'alive' | 'bye' | 'out' | null (not the
+// playoffs yet, or can't tell — the caller then counts the lineup as usual).
+// Sleeper-shaped (MFL / Yahoo too): `matchup` is my /matchups/{week} row; no
+// matchup_id = no game (a first-round bye, or out with no consolation game). With a
+// game, I'm alive only while the winners bracket still has an undecided title-path
+// game for me (placement games, p > 1, are for teams already knocked out) — so a
+// consolation / loser's-bracket game reads 'out'. An unreadable bracket says null.
+function playoffLineupState({ start, week, matchup, bracket, rid }) {
+  start = Number(start) || 0;
+  if (!start || Number(week) < start) return null;
+  const noGame = !!matchup && matchup.matchup_id == null;
+  if (bracketRosterIds(bracket).size < 2) return noGame ? 'bye' : null;
+  const me = Number(rid);
+  const stillIn = bracketRosterIds(bracket).has(me) && !(bracket || []).some(m => m && m.l != null && Number(m.l) === me);
+  if (!stillIn) return 'out';
+  if (noGame) return 'bye';
+  const live = (bracket || []).some(m => m && m.w == null && !(m.p > 1)
+    && (Number(m.t1) === me || Number(m.t2) === me));
+  return live ? 'alive' : 'bye';
+}
+
+// ESPN: `schedule` from mMatchupScore, `regWeeks` = matchupPeriodCount. Alive = an
+// undecided WINNERS_BRACKET game for my team; else made the bracket and never lost
+// in it = bye; else out. Later rounds are only listed once set.
+function espnPlayoffLineupState({ schedule, regWeeks, week, teamId, seed, playoffTeams }) {
+  regWeeks = Number(regWeeks) || 0;
+  if (!regWeeks || Number(week) <= regWeeks || !Array.isArray(schedule)) return null;
+  const mine = schedule.filter(g => g && g.playoffTierType === 'WINNERS_BRACKET'
+    && (g.home?.teamId === teamId || g.away?.teamId === teamId));
+  if (mine.some(g => g.away && (g.winner == null || g.winner === 'UNDECIDED'))) return 'alive';
+  const lost = mine.some(g => g.away && (g.winner === 'HOME' ? g.away.teamId === teamId : g.winner === 'AWAY' ? g.home?.teamId === teamId : false));
+  const made = seed > 0 && seed <= (Number(playoffTeams) || 99);
+  return made && !lost ? 'bye' : 'out';
+}
+
 // The round the bracket is on: the lowest one with an undecided game.
 function bracketActiveRound(bracket) {
   const open = (bracket || []).filter(m => m && m.w == null && m.r != null).map(m => m.r);

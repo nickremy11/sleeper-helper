@@ -11,7 +11,7 @@ const pages = path.join(__dirname, '..', 'pages');
 const src = ['shared-core.js', 'shared-utils.js', 'league-engine.js'].map(f => fs.readFileSync(path.join(pages, f), 'utf8')).join('\n');
 const ctx = { console, URLSearchParams, location: { hostname: 'helper.ffhistorian.com' }, window: { addEventListener() {} } };
 vm.createContext(ctx);
-const E = vm.runInContext(`${src}\n;({ rankLineupVal, SLOT_ELIG, lineupImprove, optimalLineupAndSigma, pickOptimalLineup, bracketByeSlots, runSimulation, finalStandingOdds, revaluePicksByOdds, playoffSeeds, sleeperMaxPf, ownedPicks, rosterOwnerNames, getPickValue, buildPickValueMap, fcTeMult, fcApplyTeMult, teSlotCount, ESPN_POS_MAP, crNormPos, normName, csvTable, espnMyTeam, espnSlotList, estimatePickSlots, bracketTitleOdds, bracketActiveRound, playoffRoundWeeks, bracketRosterIds, sleeperBracketSeeds, espnWinnersBracket })`, ctx);
+const E = vm.runInContext(`${src}\n;({ rankLineupVal, SLOT_ELIG, lineupImprove, optimalLineupAndSigma, pickOptimalLineup, bracketByeSlots, runSimulation, finalStandingOdds, revaluePicksByOdds, playoffSeeds, sleeperMaxPf, ownedPicks, rosterOwnerNames, getPickValue, buildPickValueMap, fcTeMult, fcApplyTeMult, teSlotCount, ESPN_POS_MAP, crNormPos, normName, csvTable, espnMyTeam, espnSlotList, estimatePickSlots, bracketTitleOdds, bracketActiveRound, playoffRoundWeeks, bracketRosterIds, sleeperBracketSeeds, espnWinnersBracket, playoffLineupState, espnPlayoffLineupState })`, ctx);
 
 const plain = v => JSON.parse(JSON.stringify(v));
 
@@ -415,4 +415,38 @@ test('ESPN bracket: 4 and 8 teams, fixed', () => {
   const s = [EG(1, 15, 1, 8, 'HOME'), EG(2, 15, 4, 5, 'HOME'), EG(3, 15, 3, 6, 'HOME'), EG(4, 15, 2, 7, 'HOME')];
   const b = E.espnWinnersBracket({ schedule: s, regWeeks: 14, playoffTeams: 8, seedOf });
   assert.deepStrictEqual(plain(b.bracket.filter(m => m.r === 2).map(m => [m.t1, m.t2])), [[1, 4], [2, 3]]);
+});
+
+test('playoffLineupState: who still plays for the title this week', () => {
+  // 6-team bracket: 1 and 2 on byes, 3v6 and 4v5 in round 1; 3rd-place game p:3 later.
+  const b = [{ r: 1, m: 1, t1: 3, t2: 6, w: null, l: null }, { r: 1, m: 2, t1: 4, t2: 5, w: null, l: null },
+             { r: 2, m: 3, t1: 1, t2: null, t2_from: { w: 2 }, w: null, l: null }, { r: 2, m: 4, t1: 2, t2: null, t2_from: { w: 1 }, w: null, l: null }];
+  const st = (rid, mid, extra = {}) => E.playoffLineupState({ start: 15, week: 15, matchup: { matchup_id: mid }, bracket: b, rid, ...extra });
+  assert.strictEqual(st(1, null), 'bye');          // 1 seed on a bye
+  assert.strictEqual(st(4, 2), 'alive');           // 4 seed playing round 1
+  assert.strictEqual(st(8, 5), 'out');             // loser's bracket / consolation
+  assert.strictEqual(st(9, null), 'out');          // missed, no game at all
+  assert.strictEqual(st(4, 2, { week: 14 }), null); // regular season
+  assert.strictEqual(st(4, 2, { start: 0 }), null);  // points-only league
+  assert.strictEqual(st(4, 2, { bracket: [] }), null); // unreadable bracket: count it
+  assert.strictEqual(st(4, null, { bracket: null }), 'bye');
+  // Round 2: 5 lost to 4, now in a 5th-place game → out; 4 plays 1 → alive.
+  const b2 = b.map(m => m.m === 2 ? { ...m, w: 4, l: 5 } : m.m === 1 ? { ...m, w: 3, l: 6 } : m.m === 3 ? { ...m, t2: 4 } : { ...m, t2: 3 });
+  b2.push({ r: 2, m: 5, t1: 6, t2: 5, p: 5, w: null, l: null });
+  assert.strictEqual(E.playoffLineupState({ start: 15, week: 16, matchup: { matchup_id: 3 }, bracket: b2, rid: 5 }), 'out');
+  assert.strictEqual(E.playoffLineupState({ start: 15, week: 16, matchup: { matchup_id: 1 }, bracket: b2, rid: 4 }), 'alive');
+});
+
+test('espnPlayoffLineupState', () => {
+  const W = 'WINNERS_BRACKET';
+  const sched = [{ matchupPeriodId: 15, playoffTierType: W, home: { teamId: 3 }, away: { teamId: 6 }, winner: 'UNDECIDED' },
+                 { matchupPeriodId: 15, playoffTierType: 'LOSERS_CONSOLATION_LADDER', home: { teamId: 8 }, away: { teamId: 9 }, winner: 'UNDECIDED' },
+                 { matchupPeriodId: 14, playoffTierType: 'NONE', home: { teamId: 1 }, away: { teamId: 2 }, winner: 'HOME' }];
+  const st = (teamId, seed, week = 15) => E.espnPlayoffLineupState({ schedule: sched, regWeeks: 14, week, teamId, seed, playoffTeams: 6 });
+  assert.strictEqual(st(3, 3), 'alive');
+  assert.strictEqual(st(1, 1), 'bye');
+  assert.strictEqual(st(8, 8), 'out');
+  assert.strictEqual(st(3, 3, 14), null);
+  const lost = [{ ...sched[0], winner: 'HOME' }];
+  assert.strictEqual(E.espnPlayoffLineupState({ schedule: lost, regWeeks: 14, week: 16, teamId: 6, seed: 6, playoffTeams: 6 }), 'out');
 });
