@@ -292,6 +292,22 @@ details.pos-group[open] > summary .pos-group-toggle { transform: rotate(90deg); 
 .mnm-lev-range { font-family: var(--font-body), serif; font-size: 0.8rem; color: var(--brown-light); white-space: nowrap; text-align: right; }
 .mnm-chip { font-family: var(--font-head), serif; font-size: 0.8rem; font-weight: 700; text-align: center; padding: 2px 6px; border-radius: 3px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.4); }
 
+.mnm-pick-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.mnm-pick-count { font-family: var(--font-body), serif; font-size: 0.9rem; color: var(--brown-light); }
+.mnm-pick-link { background: none; border: none; padding: 0; cursor: pointer; font-family: var(--font-body), serif; font-size: 0.9rem; color: var(--gold); text-decoration: underline; }
+.mnm-pick-run { margin-left: auto; }
+.mnm-pick-row { display: grid; grid-template-columns: 20px minmax(0,1fr) auto auto 82px; align-items: center; gap: 10px; padding: 6px 4px; border-bottom: 1px dashed rgba(var(--tint),0.09); cursor: pointer; }
+.mnm-pick-row:last-of-type { border-bottom: none; }
+.mnm-pick-row.off { opacity: 0.5; }
+.mnm-pick-row input { margin: 0; cursor: pointer; }
+.mnm-pick-name { font-family: var(--font-body), serif; font-weight: 600; font-size: 0.95rem; color: var(--parchment); min-width: 0; }
+.mnm-pick-sub { display: block; font-weight: normal; font-size: 0.8rem; color: var(--brown-light); }
+.mnm-pick-proj { font-family: var(--font-head), serif; font-size: 0.85rem; text-align: right; white-space: nowrap; }
+@media (max-width: 600px) {
+  .mnm-pick-row { grid-template-columns: 20px minmax(0,1fr) auto; }
+  .mnm-pick-row .mnm-mu-val, .mnm-pick-row .mnm-mu-score { display: none; }
+}
+
 .mnm-mu { padding: 10px 4px 12px; border-bottom: 1px dashed rgba(var(--tint),0.09); }
 .mnm-mu:last-child { border-bottom: none; }
 .mnm-mu-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
@@ -443,7 +459,7 @@ details.pos-group[open] > summary .pos-group-toggle { transform: rotate(90deg); 
   <script src="/shared-auth.js?v=20261212"></script>
 <script src="/shared-core.js?v=20261209"></script>
 <script src="/shared-utils.js?v=20261218b"></script>
-<script src="/miracle.js?v=20261117"></script>
+<script src="/miracle.js?v=20261221"></script>
 <script src="/matchup-tracker.js?v=20261216"></script>
 <script src="/league-matchups.js?v=20261216"></script>
 <script>
@@ -749,7 +765,8 @@ function renderMiracle() {
   const info    = document.getElementById('mnm-summary-info');
   if (!section || !box) return;
   S.mnmToken++;
-  S.mnmCtx = S.mnmRes = null;
+  S.mnmShown = false;
+  S.mnmCtx = S.mnmRes = S.mnmAll = null;
   S.mnmRan = false;
   section.style.display = '';
 
@@ -788,9 +805,13 @@ function renderMiracle() {
       my: side(r.myMatchup), opp: side(r.oppMatchup),
     });
   }
+  // Every live matchup, for the picker. The sim runs on the ones left ticked
+  // (mnmRunSel rebuilds the context from just those).
   const ctx = mnmBuild({ matchups, games: S.nflGames, players: S.playerMap, proj: S.mnmProj, stats: S.mnmStats });
-  S.mnmCtx = ctx;
+  S.mnmAll = ctx;
+  S.mnmMatchups = matchups;
   S.mnmBestBall = bestBall;
+  mnmPickLoad();
 
   const label = monday.map(g => `${g.away} @ ${g.home}`).join(', ');
   if (info) info.textContent = ctx.live.length
@@ -805,28 +826,118 @@ function renderMiracle() {
     S.mnmAutoWeek = S.loadedWeek;
     details.open = true;   // fires ontoggle → run
   }
-  if (details?.open) mnmRunAndDraw();
+  if (details?.open) mnmShow();
   else box.innerHTML = '';
 }
 
 function mnmOnToggle() {
-  if (document.getElementById('mnm-details')?.open && S.mnmCtx && !S.mnmRan) mnmRunAndDraw();
+  if (document.getElementById('mnm-details')?.open && S.mnmAll && !S.mnmShown) mnmShow();
+}
+
+// ── Matchup picker ────────────────────────────────────────────────────────────
+// Every live matchup starts ticked. Unticking one (already as good as won or
+// lost) leaves it out of the sim, the totals and the stat-line targets. The
+// choice is remembered per week; once you've run a week, a Refresh or a reload
+// re-runs it with the same picks instead of stopping at the picker again.
+const mnmPickKey = () => `mnm_pick_v1_${S.userId || 'anon'}_${S.season}_${S.loadedWeek ?? S.week}`;
+function mnmPickLoad() {
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem(mnmPickKey()) || 'null'); } catch {}
+  S.mnmPick = { excl: new Set(v?.excl || []), ran: !!v?.ran };
+}
+function mnmPickSave() {
+  try { localStorage.setItem(mnmPickKey(), JSON.stringify({ excl: [...S.mnmPick.excl], ran: S.mnmPick.ran })); } catch {}
+}
+const mnmPickedLive = () => (S.mnmAll?.live || []).filter(r => !S.mnmPick.excl.has(r.id));
+
+function mnmShow() {
+  const all = S.mnmAll, box = document.getElementById('mnm-container');
+  if (!all || !box) return;
+  S.mnmShown = true;
+  if (!all.live.length) {   // nothing to pick from
+    const left = all.mondayGames.some(g => g.f > 0);
+    box.innerHTML = `<div class="mnm-card"><div class="mnm-need">${left
+      ? 'None of your contending matchups has a Monday-night starter still to play — nothing to root for tonight.'
+      : 'Monday night is in the books.'}</div>${mnmDecidedHtml(all)}${mnmNotesHtml(all, S.mnmBestBall || 0)}</div>`;
+    return;
+  }
+  box.innerHTML = '<div id="mnm-pick"></div><div id="mnm-results"></div>';
+  mnmPickDraw();
+  if (S.mnmPick.ran && mnmPickedLive().length) mnmRunSel();
+}
+
+function mnmPickDraw() {
+  const el = document.getElementById('mnm-pick'), all = S.mnmAll;
+  if (!el || !all) return;
+  const marg = r => typeof mnmProjMargin === 'function' ? mnmProjMargin(all, r) : r.gap;
+  const rows = all.live.map(r => ({ r, m: marg(r) })).sort((a, b) => Math.abs(a.m) - Math.abs(b.m));
+  const n = mnmPickedLive().length, total = all.live.length;
+  const stale = S.mnmRan && S.mnmPick.dirty;
+  const btn = !n ? 'Pick a matchup' : stale ? `Re-run with ${n}` : S.mnmRan ? 'Up to date' : `Run with ${n} matchup${n !== 1 ? 's' : ''}`;
+  const canRun = n && (!S.mnmRan || stale);
+  const sign = m => (m > 0 ? '+' : m < 0 ? '−' : '') + Math.abs(m).toFixed(1);
+  const body = rows.map(({ r, m }) => {
+    const on = !S.mnmPick.excl.has(r.id);
+    const players = [...r.my.rem.map(p => `<span class="mnm-good">${esc(mnmName(p))}</span>`),
+                     ...r.opp.rem.map(p => `<span class="mnm-bad">${esc(mnmName(p))}</span>`)].join(', ');
+    return `<label class="mnm-pick-row${on ? '' : ' off'}">
+      <input type="checkbox" ${on ? 'checked' : ''} onchange="mnmPickSet(${jsArg(r.id)}, this.checked)">
+      <span class="mnm-pick-name">${esc(r.name)}${r.isEspn ? ' <span class="player-count">ESPN</span>' : ''}
+        <span class="mnm-pick-sub">${players}</span></span>
+      ${(+r.value || 0) > 0 ? `<span class="mnm-mu-val">$${Math.round(r.value).toLocaleString()}</span>` : '<span></span>'}
+      <span class="mnm-mu-score" title="Score now">${r.my.now.toFixed(1)} – ${r.opp.now.toFixed(1)}</span>
+      <span class="mnm-pick-proj ${m > 0 ? 'mnm-good' : m < 0 ? 'mnm-bad' : ''}" title="Projected final margin, everyone at projection">${sign(m)} proj</span>
+    </label>`;
+  }).join('');
+  el.innerHTML = `<div class="mnm-card">
+    <div class="mnm-label">Matchups to include</div>
+    <div class="mnm-pick-bar">
+      <span class="mnm-pick-count">${n} of ${total} selected</span>
+      <button class="mnm-pick-link" onclick="mnmPickAll(true)">All</button>
+      <button class="mnm-pick-link" onclick="mnmPickAll(false)">None</button>
+      <button class="load-btn mnm-pick-run" onclick="mnmRunSel()" ${canRun ? '' : 'disabled'}>${btn}</button>
+    </div>
+    ${body}
+    <div class="mnm-note">Closest first. "Proj" is the final margin with every Monday player at projection. Untick a matchup that's already as good as won or lost — it's left out of the simulation, the totals and the stat lines. Remembered for this week.</div>
+  </div>`;
+}
+
+function mnmPickSet(id, on) {
+  if (on) S.mnmPick.excl.delete(id); else S.mnmPick.excl.add(id);
+  S.mnmPick.dirty = true;
+  mnmPickSave();
+  mnmPickDraw();
+}
+function mnmPickAll(on) {
+  S.mnmPick.excl = on ? new Set() : new Set(S.mnmAll.live.map(r => r.id));
+  S.mnmPick.dirty = true;
+  mnmPickSave();
+  mnmPickDraw();
+}
+
+// Rebuild the context from the ticked matchups only (plus every settled one,
+// which the picker never lists) and simulate it.
+function mnmRunSel() {
+  if (!S.mnmAll || !mnmPickedLive().length) return;
+  const liveIds = new Set(S.mnmAll.live.map(r => r.id));
+  const matchups = S.mnmMatchups.filter(m => !(liveIds.has(m.id) && S.mnmPick.excl.has(m.id)));
+  S.mnmCtx = mnmBuild({ matchups, games: S.nflGames, players: S.playerMap, proj: S.mnmProj, stats: S.mnmStats });
+  S.mnmPick.ran = true;
+  S.mnmPick.dirty = false;
+  mnmPickSave();
+  S.mnmToken++;
+  S.mnmRan = false;
+  mnmRunAndDraw();
 }
 
 async function mnmRunAndDraw() {
-  const ctx = S.mnmCtx, box = document.getElementById('mnm-container');
-  if (!ctx || S.mnmRan) return;
+  const ctx = S.mnmCtx, box = document.getElementById('mnm-results');
+  if (!ctx || !box || S.mnmRan) return;
   S.mnmRan = true;
+  mnmPickDraw();
   const token = S.mnmToken;
-  const notes = mnmNotesHtml(ctx, S.mnmBestBall || 0);
-
-  if (!ctx.live.length) {
-    const left = ctx.mondayGames.some(g => g.f > 0);
-    box.innerHTML = `<div class="mnm-card"><div class="mnm-need">${left
-      ? 'None of your contending matchups has a Monday-night starter still to play — nothing to root for tonight.'
-      : 'Monday night is in the books.'}</div>${mnmDecidedHtml(ctx)}${notes}</div>`;
-    return;
-  }
+  const left = S.mnmAll.live.filter(r => S.mnmPick.excl.has(r.id));
+  const notes = mnmNotesHtml(ctx, S.mnmBestBall || 0, left);
 
   box.innerHTML = `<div class="mnm-card"><div class="loading-state"><div class="spinner"></div>
     <span id="mnm-prog">Simulating ${ctx.sims.toLocaleString()} versions of Monday night…</span></div></div>`;
@@ -834,7 +945,7 @@ async function mnmRunAndDraw() {
     const el = document.getElementById('mnm-prog');
     if (el && token === S.mnmToken) el.textContent = `Simulating… ${Math.round(f * 100)}%`;
   });
-  if (token !== S.mnmToken) return;   // a newer Load started while this ran
+  if (token !== S.mnmToken) return;   // a newer Load or Run started while this ran
   S.mnmRes = res;
   box.innerHTML = mnmHeroHtml(ctx, res) + mnmWindowsHtml(ctx) + mnmMatchupsHtml(ctx)
     + mnmLeverageHtml(ctx, res) + `<div class="mnm-card" style="padding:10px 16px">${mnmDecidedHtml(ctx)}${notes}</div>`;
@@ -1052,11 +1163,12 @@ function mnmDecidedHtml(ctx) {
     ${lost.length ? `<span class="mnm-bad">${lost.length} lost${ctx.unit === '$' ? ` (${mnmMoney(ctx, ctx.decidedLost)})` : ''}</span> — ${list(lost)}` : ''}</div>`;
 }
 
-function mnmNotesHtml(ctx, bestBall) {
+function mnmNotesHtml(ctx, bestBall, leftOut) {
   const bits = [`Win % and the chips come from ${ctx.sims.toLocaleString()} simulations of Monday night off Sleeper's Week ${S.week} projections; the stat lines are exact thresholds in each league's scoring, starting from what each player already has.`];
   if (ctx.rows.some(r => r.notMonday) || ctx.live.some(r => r.my.pend.length || r.opp.pend.length))
     bits.push('Starters still playing before Monday count at their current score + projection.');
   if (ctx.unit === 'W') bits.push('No $ values set on these leagues, so results count matchups won — set values in your profile (Contending).');
+  if (leftOut?.length) bits.push(`Left out by you: ${leftOut.map(r => esc(r.name)).join(', ')}.`);
   if (bestBall) bits.push(`${bestBall} best ball league${bestBall !== 1 ? 's' : ''} left out (their score is an optimal lineup picked after the fact).`);
   if (ctx.live.some(r => r.isEspn)) bits.push('ESPN kickers and D/ST are priced with Sleeper\'s default scoring.');
   return `<div class="mnm-note">${bits.join(' ')}</div>`;

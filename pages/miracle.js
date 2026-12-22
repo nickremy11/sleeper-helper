@@ -683,6 +683,10 @@ function mnmRowMargin(ctx, row, spec) {
   return m;
 }
 
+// A live matchup's projected final margin (mine − theirs) with every Monday
+// player at projection — what the matchup picker shows before any sim runs.
+function mnmProjMargin(ctx, row) { return mnmRowMargin(ctx, row, {}); }
+
 const mnmOutcome = mg => Math.abs(mg) < 0.005 ? 1 : mg > 0 ? 2 : 0;
 
 // Every step of one player's sweep, with the outcome of each of HIS live
@@ -844,7 +848,7 @@ function mnmFmtLine(line, pos) {
 
 const api = {
   MNM_SIMS, MNM_KDEF_DEFAULT, MNM_T_REASONABLE, mnmRng, mnmBuild, mnmRun, mnmRemainingFrac, mnmGameLabel,
-  mnmWindows, mnmRowWindow, mnmTradeoff, mnmIsMonday,
+  mnmWindows, mnmRowWindow, mnmTradeoff, mnmIsMonday, mnmProjMargin,
   mnmFmtLine, mnmDerive, mnmScore, mnmSample,
 };
 Object.assign(root, api);
