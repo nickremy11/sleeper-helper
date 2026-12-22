@@ -23,6 +23,30 @@
        .main.wide so the same grid gets the same room on both pages. */
     .az-wrap.az-wide { max-width: max(1600px, min(2200px, 97vw)); }
 
+    /* ── Schedule view (azDrawSched) ── */
+    .az-sg-card { background: var(--card); border: 1.5px solid var(--edge); border-radius: 10px; padding: 16px 18px 12px; margin-bottom: 22px; color: var(--card-text); }
+    .az-sg-hdr { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+    .az-sg-hdr h2 { font-family: var(--font-display), serif; font-size: 0.85rem; letter-spacing: 0.14em; text-transform: uppercase; margin: 0; color: var(--card-gold); }
+    .az-sg-meta { font-size: 0.8rem; color: var(--card-muted); }
+    .az-sg-scroll { overflow-x: auto; }
+    .az-sg { border-collapse: collapse; font-size: 0.78rem; font-variant-numeric: tabular-nums; width: max-content; min-width: 100%; }
+    .az-sg th, .az-sg td { padding: 5px 7px; text-align: center; border-bottom: 1px solid rgba(var(--tint),0.08); white-space: nowrap; }
+    .az-sg thead th { font-family: var(--font-display), serif; font-size: 0.6rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--card-muted); border-bottom: 1.5px solid var(--edge); }
+    .az-sg .az-sg-team { text-align: left; position: sticky; left: 0; background: var(--card); z-index: 1; max-width: 190px; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-body), serif; font-size: 0.82rem; letter-spacing: 0; text-transform: none; font-weight: 600; }
+    .az-sg thead .az-sg-team { font-family: var(--font-display), serif; font-size: 0.6rem; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 400; }
+    .az-sg .az-sg-tot { font-weight: 700; border-left: 1.5px solid var(--edge); }
+    .az-sg .az-sg-na { color: var(--card-muted); }
+    .az-sg-me th.az-sg-team { color: var(--card-gold); }
+    .az-sg-me td, .az-sg-me th { border-top: 1.5px solid var(--card-gold); border-bottom: 1.5px solid var(--card-gold); }
+    .az-sg-res { font-size: 0.6rem; font-weight: 700; margin-left: 4px; opacity: 0.85; }
+    .az-sg-W { color: var(--c-green); } .az-sg-L { color: var(--c-red); } .az-sg-T { color: var(--card-muted); }
+    .az-sg-swap .az-sg-col { max-width: 86px; }
+    .az-sg-swap .az-sg-col span { display: block; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-body), serif; font-size: 0.7rem; letter-spacing: 0; text-transform: none; color: var(--card-text); }
+    .az-sg-self { color: var(--card-muted); background: rgba(var(--tint),0.06); }
+    .az-sg-act { font-weight: 400; font-size: 0.72rem; color: var(--card-muted); margin-left: 4px; }
+    .az-sg tfoot th, .az-sg tfoot td { border-top: 1.5px solid var(--edge); border-bottom: none; }
+    .az-sg-note { font-size: 0.75rem; color: var(--card-muted); margin: 10px 0 2px; line-height: 1.45; }
+
     /* ── Banner league name ── */
     .az-league-title { font-size: clamp(1rem, 2.5vw, 1.4rem); }
 
@@ -420,6 +444,7 @@
         <label id="az-ct" class="az-ct" style="display:none;" title="Are you contending in this league this season? Saved to your profile; Root For Me, the Scoreboard and Trade Targets read it">
           <input type="checkbox" id="az-ct-check" onchange="azSetContending(this.checked, this)" /> Contending
         </label>
+        <button id="az-sched-btn" class="az-switcher-btn" onclick="azToggleSched()" title="Weekly all-play and what each team's record would be on every other team's schedule">📅 Schedule</button>
         <button id="az-ranks-btn" class="az-switcher-btn" onclick="openRanksGrid()">▦ View vs Ranks</button>
         <a id="az-rb-btn" class="az-switcher-btn" target="_blank" rel="noopener" style="display:none;" title="This league's history on The Record Book">📖 Record Book</a>
         <div class="az-switcher-wrap">
@@ -1083,6 +1108,24 @@
           .map(m => ({ rid: m.roster_id, pts: m.points ?? 0 }));
       }
       applyAllPlay(teams, weekRows);
+      // The Schedule view needs who played whom, not just the points.
+      const games = {};
+      for (const [weekStr, matchups] of Object.entries(matchupsByWeek)) {
+        if (futureSet.has(Number(weekStr))) continue;
+        const byMid = {};
+        for (const m of matchups || []) {
+          if (m.roster_id != null && m.matchup_id != null) (byMid[m.matchup_id] = byMid[m.matchup_id] || []).push(m);
+        }
+        const g = {};
+        for (const m of matchups || []) {
+          if (m.roster_id == null) continue;
+          const pair = m.matchup_id != null ? byMid[m.matchup_id] : null;
+          const opp  = pair && pair.length === 2 ? pair.find(x => x.roster_id !== m.roster_id).roster_id : null;
+          g[m.roster_id] = { pts: m.points ?? 0, opp };
+        }
+        games[weekStr] = g;
+      }
+      window._azSched = azSchedBuild(games, { median: isMedian });
     }
 
     if (isBigPool) {
@@ -1392,6 +1435,15 @@
           );
         }
         applyAllPlay(teams, weekRows);
+        const games = {};
+        for (const m of schedule) {
+          const w = m.matchupPeriodId;
+          if (!w || w > espnRegularSeasonWeeks || futureSet.has(w) || !m.home) continue;
+          const g = games[w] = games[w] || {};
+          g[m.home.teamId] = { pts: m.home.totalPoints ?? 0, opp: m.away ? m.away.teamId : null };
+          if (m.away) g[m.away.teamId] = { pts: m.away.totalPoints ?? 0, opp: m.home.teamId };
+        }
+        window._azSched = azSchedBuild(games, { median: false });
       }
 
       const _simCacheKey = `az_odds_v4_${lgId}_${nflSeason}_w${espnRegularSeasonWeeks}_b${espnRegularSeasonWeeks - futureWeeks.length}`;
@@ -1514,7 +1566,7 @@
     // picker (the same list the Switch League button shows).
     if (!lgId) {
       document.getElementById('league-title').textContent = 'Choose a league';
-      for (const id of ['az-trade-btn', 'az-ranks-btn']) { const b = document.getElementById(id); if (b) b.style.display = 'none'; }
+      for (const id of ['az-trade-btn', 'az-ranks-btn', 'az-sched-btn']) { const b = document.getElementById(id); if (b) b.style.display = 'none'; }
       document.getElementById('content').innerHTML = '<div class="empty-state"><p>Pick one of your leagues to see every team ranked by roster value.</p></div>';
       await authP;
       toggleSwitcher({ stopPropagation() {} });
@@ -1691,6 +1743,7 @@
   // ── Render ────────────────────────────────────────────────────────────────────
 
   function renderAll() {
+    if (_azSchedOpen) return azDrawSched();
     const teams    = window._azTeams || [];
     const ranks    = window._azRanks || {};
     const { numTeams, formatFlags } = window._azMeta || {};
@@ -2043,7 +2096,7 @@
     _azWasNarrow = azNarrow();
     // The ranks grid owns #content while it's open and re-allocates its own
     // columns on resize — re-rendering the team cards under it would wipe it.
-    if (_azRanksOpen) return;
+    if (_azRanksOpen || _azSchedOpen) return;
     if ((window._azTeams || []).length) renderAll();
   });
 
@@ -2067,6 +2120,7 @@
       return;
     }
     _azRanksOpen = true;
+    if (_azSchedOpen) { _azSchedOpen = false; const b = document.getElementById('az-sched-btn'); if (b) b.textContent = '📅 Schedule'; }
     content.innerHTML = '<div id="mrg-root"></div>';
     const ctx = window._azCtx || {};
     const opts = {
@@ -2101,6 +2155,192 @@
   function closeRanksGrid() {
     _azRanksOpen = false;
     renderAll();
+  }
+
+  // ── Schedule view ───────────────────────────────────────────────────────────
+  // A second view of the league in place of the team cards: the weekly all-play
+  // grid, and every team's record on every other team's schedule. Built from the
+  // same weeks the Record / All-Play columns count (banked, every team scored).
+  //
+  // `games` is {week: {rid: {pts, opp}}} — `opp` null for a bye or a points-only
+  // league. Weeks where any team is still at 0 are dropped, like computeAllPlay.
+  function azSchedBuild(games, { median = false } = {}) {
+    const weeks = Object.keys(games).map(Number).sort((a, b) => a - b).filter(w => {
+      const rows = Object.values(games[w] || {});
+      return rows.length >= 2 && !rows.some(r => (r.pts ?? 0) <= 0);
+    });
+    // Keys are strings; make `opp` one too so the swap comparisons line up.
+    const out = {};
+    for (const w of weeks) {
+      out[w] = {};
+      for (const [rid, r] of Object.entries(games[w])) out[w][rid] = { pts: r.pts, opp: r.opp == null ? null : String(r.opp) };
+    }
+    return { weeks, games: out, median, h2h: weeks.some(w => Object.values(out[w]).some(r => r.opp != null)) };
+  }
+
+  // Team A's H2H record playing team B's schedule. Each week A meets whoever B
+  // met; the week B played A, A meets B instead (the usual swap rule). A week
+  // where B had no game, or either score is missing, isn't counted.
+  function azSchedRecord(sched, a, b) {
+    const rec = { w: 0, l: 0, t: 0 };
+    for (const wk of sched.weeks) {
+      const g = sched.games[wk];
+      const oppB = g[b]?.opp;
+      if (oppB == null || g[a] == null) continue;
+      const opp = (a === b) ? oppB : (oppB === a ? b : oppB);
+      const mine = g[a].pts, theirs = g[opp]?.pts;
+      if (theirs == null) continue;
+      if (mine > theirs) rec.w++; else if (mine < theirs) rec.l++; else rec.t++;
+    }
+    return rec;
+  }
+
+  // Every team's all-play record for one week.
+  function azSchedWeekAp(sched, wk) {
+    const rows = Object.entries(sched.games[wk] || {}).map(([rid, r]) => ({ rid, pts: r.pts }));
+    const out = {};
+    for (const me of rows) {
+      const r = out[me.rid] = { w: 0, l: 0, t: 0, pts: me.pts };
+      for (const o of rows) {
+        if (o.rid === me.rid) continue;
+        if (me.pts > o.pts) r.w++; else if (me.pts < o.pts) r.l++; else r.t++;
+      }
+    }
+    return out;
+  }
+
+  let _azSchedOpen = false;
+  function azToggleSched() {
+    _azSchedOpen = !_azSchedOpen;
+    if (_azSchedOpen && _azRanksOpen) _azRanksOpen = false;
+    const b = document.getElementById('az-sched-btn');
+    if (b) b.textContent = _azSchedOpen ? '← Teams' : '📅 Schedule';
+    document.querySelector('.az-wrap')?.classList.toggle('az-wide', _azSchedOpen);
+    renderAll();
+  }
+
+  function azSchedRecStr(r) { return `${r.w}-${r.l}${r.t ? '-' + r.t : ''}`; }
+  // Background for a win fraction: red → neutral → green, theme-aware.
+  function azSchedHeat(frac) {
+    if (frac == null) return '';
+    const d = Math.abs(frac - 0.5) * 2;               // 0 … 1
+    const pct = Math.round(8 + d * 42);
+    const c = frac >= 0.5 ? 'var(--c-green)' : 'var(--c-red)';
+    return d < 0.04 ? '' : `background:color-mix(in srgb, ${c} ${pct}%, transparent);`;
+  }
+
+  function azDrawSched() {
+    const content = document.getElementById('content');
+    const teams = window._azTeams || [];
+    const sched = window._azSched;
+    if (!teams.length) { content.innerHTML = loading('Loading league…'); return; }
+    if (!sched) { content.innerHTML = '<div class="empty-state"><p>The schedule is still loading — or this league has no weekly results to read.</p></div>'; return; }
+    if (!sched.weeks.length) { content.innerHTML = '<div class="empty-state"><p>No completed weeks yet. The grids fill in once the first week is scored.</p></div>'; return; }
+
+    const me = window._azMyRosterId;
+    const rid = t => String(t.rosterId);
+    const name = t => shOwnerName(...shTeamNames(t), 'Team ' + t.rosterId);
+    const sub  = t => shOwnerSub(...shTeamNames(t));
+    const frac = r => { const g = r.w + r.l + r.t; return g ? (r.w + r.t / 2) / g : null; };
+
+    // ── Weekly all-play ──
+    const apByWeek = {};
+    for (const wk of sched.weeks) apByWeek[wk] = azSchedWeekAp(sched, wk);
+    const apTot = {};
+    for (const t of teams) {
+      const r = apTot[rid(t)] = { w: 0, l: 0, t: 0, pts: 0 };
+      for (const wk of sched.weeks) { const x = apByWeek[wk][rid(t)]; if (x) { r.w += x.w; r.l += x.l; r.t += x.t; r.pts += x.pts; } }
+    }
+    const apOrder = [...teams].sort((a, b) => (frac(apTot[rid(b)]) ?? -1) - (frac(apTot[rid(a)]) ?? -1) || apTot[rid(b)].pts - apTot[rid(a)].pts);
+    const nameOf = {};
+    for (const t of teams) nameOf[rid(t)] = name(t);
+
+    const apHead = `<tr><th class="az-sg-team">Team</th>${sched.weeks.map(w => `<th>Wk ${w}</th>`).join('')}<th class="az-sg-tot">Total</th><th class="az-sg-tot">Pct</th></tr>`;
+    const apRows = apOrder.map(t => {
+      const cells = sched.weeks.map(wk => {
+        const x = apByWeek[wk][rid(t)];
+        if (!x) return '<td class="az-sg-na">·</td>';
+        const g = sched.games[wk][rid(t)];
+        const opp = g?.opp != null ? sched.games[wk][String(g.opp)] : null;
+        const res = opp ? (g.pts > opp.pts ? 'W' : g.pts < opp.pts ? 'L' : 'T') : '';
+        const tip = `Week ${wk}: ${g.pts.toFixed(2)} pts · all-play ${azSchedRecStr(x)}`
+          + (opp ? ` · ${res === 'W' ? 'beat' : res === 'L' ? 'lost to' : 'tied'} ${nameOf[String(g.opp)] || 'Team ' + g.opp} (${opp.pts.toFixed(2)})` : '');
+        return `<td style="${azSchedHeat(frac(x))}" title="${esc(tip)}"><span class="az-sg-rec">${azSchedRecStr(x)}</span>`
+          + (res ? `<span class="az-sg-res az-sg-${res}">${res}</span>` : '') + `</td>`;
+      }).join('');
+      const tot = apTot[rid(t)], f = frac(tot);
+      return `<tr class="${rid(t) === String(me) ? 'az-sg-me' : ''}"><th class="az-sg-team" title="${esc(sub(t) || '')}">${esc(name(t))}</th>${cells}`
+        + `<td class="az-sg-tot" style="${azSchedHeat(f)}">${azSchedRecStr(tot)}</td>`
+        + `<td class="az-sg-tot">${f == null ? '–' : f.toFixed(3).replace(/^0/, '')}</td></tr>`;
+    }).join('');
+
+    // ── Schedule swap ──
+    let swapHtml;
+    if (!sched.h2h) {
+      swapHtml = '<p class="az-sg-note">This league has no head-to-head schedule, so there is nothing to swap.</p>';
+    } else {
+      const actual = {}, avg = {};
+      for (const t of teams) actual[rid(t)] = azSchedRecord(sched, rid(t), rid(t));
+      const order = [...teams].sort((a, b) => (frac(actual[rid(b)]) ?? -1) - (frac(actual[rid(a)]) ?? -1) || apTot[rid(b)].pts - apTot[rid(a)].pts);
+      const grid = {};
+      for (const a of order) {
+        grid[rid(a)] = {};
+        let s = 0, n = 0;
+        for (const b of order) {
+          const r = azSchedRecord(sched, rid(a), rid(b));
+          grid[rid(a)][rid(b)] = r;
+          const g = r.w + r.l + r.t;
+          if (g) { s += (r.w + r.t / 2) / g; n++; }
+        }
+        avg[rid(a)] = n ? s / n : null;
+      }
+      const head = `<tr><th class="az-sg-team">Team ↓ · Schedule →</th>${order.map(b =>
+        `<th class="az-sg-col" title="${esc(name(b))}'s schedule"><span>${esc(name(b))}</span></th>`).join('')}<th class="az-sg-tot" title="Average win % across all ${order.length} schedules, own included">Avg</th></tr>`;
+      const rows = order.map(a => {
+        const act = actual[rid(a)], aF = frac(act);
+        const cells = order.map(b => {
+          const r = grid[rid(a)][rid(b)];
+          if (rid(a) === rid(b)) return `<td class="az-sg-self" title="${esc(name(a))}'s real record: ${azSchedRecStr(r)}">—</td>`;
+          const f = frac(r), g = r.w + r.l + r.t;
+          // Coloured by how it compares with the real record: green = better schedule for him.
+          const delta = (f != null && aF != null) ? f - aF : null;
+          const bg = delta == null || Math.abs(delta) < 0.001 ? '' : azSchedHeat(0.5 + Math.max(-0.5, Math.min(0.5, delta)));
+          const tip = `${name(a)} on ${name(b)}'s schedule: ${azSchedRecStr(r)} (real ${azSchedRecStr(act)})`;
+          return `<td style="${bg}" title="${esc(tip)}">${g ? azSchedRecStr(r) : '·'}</td>`;
+        }).join('');
+        const av = avg[rid(a)];
+        return `<tr class="${rid(a) === String(me) ? 'az-sg-me' : ''}"><th class="az-sg-team" title="${esc(sub(a) || '')}"><span>${esc(name(a))}</span> <span class="az-sg-act">${azSchedRecStr(act)}</span></th>${cells}`
+          + `<td class="az-sg-tot">${av == null ? '–' : av.toFixed(3).replace(/^0/, '')}</td></tr>`;
+      }).join('');
+      // Bottom row: how kind each schedule is — every other team's average win % on it.
+      const ease = order.map(b => {
+        let s = 0, n = 0;
+        for (const a of order) {
+          if (a === b) continue;
+          const r = grid[rid(a)][rid(b)], g = r.w + r.l + r.t;
+          if (g) { s += (r.w + r.t / 2) / g; n++; }
+        }
+        const v = n ? s / n : null;
+        return `<td class="az-sg-tot" style="${azSchedHeat(v)}" title="Average win % of every other team on ${esc(name(b))}'s schedule">${v == null ? '–' : v.toFixed(3).replace(/^0/, '')}</td>`;
+      }).join('');
+      swapHtml = `<div class="az-sg-scroll"><table class="az-sg az-sg-swap"><thead>${head}</thead><tbody>${rows}</tbody>`
+        + `<tfoot><tr><th class="az-sg-team">Schedule ease</th>${ease}<td></td></tr></tfoot></table></div>`
+        + `<p class="az-sg-note">Each row is a team's real scores; each column is whose opponents it plays. The week a schedule's owner faced the row team, the row team plays the owner instead. `
+        + `Green = a better record than the real one, red = worse. <b>Schedule ease</b> is how everyone else does on that schedule — high means soft.`
+        + (sched.median ? ' Head-to-head games only — median games are left out.' : '') + `</p>`;
+    }
+
+    const wkLabel = sched.weeks.length === 1 ? `Week ${sched.weeks[0]}` : `Weeks ${sched.weeks[0]}–${sched.weeks[sched.weeks.length - 1]}`;
+    content.innerHTML = `
+      <div class="az-sg-card">
+        <div class="az-sg-hdr"><h2>Weekly All-Play</h2><span class="az-sg-meta">${wkLabel} · each team vs the whole league every week</span></div>
+        <div class="az-sg-scroll"><table class="az-sg"><thead>${apHead}</thead><tbody>${apRows}</tbody></table></div>
+        <p class="az-sg-note">The small letter is the real head-to-head result that week. Hover a cell for the scores.</p>
+      </div>
+      <div class="az-sg-card">
+        <div class="az-sg-hdr"><h2>Schedule Swap</h2><span class="az-sg-meta">every team's record on every other team's schedule</span></div>
+        ${swapHtml}
+      </div>`;
   }
 
   document.addEventListener('click', e => {
