@@ -867,7 +867,7 @@ function roiNum(v) {
 }
 function roiInt(v) { const n = roiNum(v); return n === null ? null : Math.round(n); }
 // Per-league prize amounts → JSON text, or null (field absent = keep what's stored)
-const ROI_PRIZE_KEYS = ['first', 'second', 'third', 'playoffs', 'points', 'seed1', 'weekly'];
+const ROI_PRIZE_KEYS = ['first', 'second', 'third', 'playoffs', 'points', 'seed1', 'seed2', 'weekly', 'survivor'];
 function roiPrizes(v) {
   if (!v || typeof v !== 'object') return null;
   const out = {};

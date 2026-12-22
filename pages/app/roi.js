@@ -44,11 +44,25 @@ const roiFinish = s => s.finish ?? s.auto_finish ?? null;   // hand-entered beat
 // finish (typed one wins). Anything typed into the Won cell beats all of it.
 const ROI_PRIZES = [
   ['first', '1st place'], ['second', '2nd place'], ['third', '3rd place'],
-  ['playoffs', 'Makes the playoffs'], ['seed1', 'Regular-season #1 seed'],
-  ['points', 'Regular-season points leader'], ['weekly', 'Weekly high score (each week)'],
+  ['playoffs', 'Makes the playoffs'], ['seed1', 'Regular-season #1 seed'], ['seed2', 'Regular-season #2 seed'],
+  ['points', 'Regular-season points leader'], ['weekly', 'Weekly high score (each week)'], ['survivor', 'Low score survivor winner'],
 ];
 const roiPrizeOf   = l => l?.prizes || {};
 const roiHasPrizes = l => ROI_PRIZES.some(([k]) => roiPrizeOf(l)[k] > 0);
+// Low score survivor: each week the lowest score among the teams still alive is out; with two left, the higher
+// score wins. `weeks` = consecutive regular-season weeks, each {teamId: points}. Returns {winner} once decided,
+// {out: true} once `me` is eliminated, else null (still going).
+function roiSurvivor(weeks, me) {
+  let alive = Object.keys(weeks[0] || {});
+  me = String(me);
+  for (const w of weeks) {
+    if (alive.length <= 1) break;
+    const ranked = [...alive].sort((a, b) => (w[a] ?? 0) - (w[b] ?? 0));
+    alive = alive.length === 2 ? [ranked[1]] : ranked.slice(1);
+    if (!alive.includes(me)) return { out: true };
+  }
+  return alive.length === 1 ? { winner: alive[0] === me } : null;
+}
 const roiJson      = v => { try { return v ? (typeof v === 'string' ? JSON.parse(v) : v) : null; } catch { return null; } };
 function roiAuto(s) {
   const l = ROI.leagues[s.league_id], p = roiPrizeOf(l), f = s.auto_facts, fin = roiFinish(s);
@@ -58,6 +72,8 @@ function roiAuto(s) {
   if (fin >= 1 && fin <= 3) add(['1st', '2nd', '3rd'][fin - 1] + ' place', p[['first', 'second', 'third'][fin - 1]]);
   if (f?.po) add('Made the playoffs', p.playoffs);
   if (f?.s1) add('#1 seed', p.seed1);
+  if (f?.s2) add('#2 seed', p.seed2);
+  if (f?.sv) add('Low score survivor', p.survivor);
   if (f?.pl) add('Points leader', p.points);
   if (f?.w > 0 && p.weekly > 0) add(`Weekly high × ${f.w}`, p.weekly * f.w);
   return { amt: parts.reduce((t, x) => t + x.amt, 0), parts, done: !!f?.done };
@@ -234,14 +250,15 @@ async function roiSyncSleeper(ctx) {
   });
   done = 0;
   await roiPool(factJobs, 6, async ({ s, lg, l }) => {
-    ctx.setFacts(s, await roiSleeperFacts(lg, s.auto_facts, roiPrizeOf(l).weekly > 0));
+    ctx.setFacts(s, await roiSleeperFacts(lg, s.auto_facts, roiPrizeOf(l)));
     roiSetStatus(`Reading prize data from Sleeper… ${++done} of ${factJobs.length}`);
   });
 }
 
 // What a Sleeper season says I earned. Regular-season facts wait until every team's record holds the
 // whole regular season; weekly highs are counted week by week as they bank (only new weeks are fetched).
-async function roiSleeperFacts(lg, prev, weekly) {
+async function roiSleeperFacts(lg, prev, prizes) {
+  const weekly = prizes.weekly > 0, survivor = prizes.survivor > 0;
   const done  = lg.status === 'complete';
   const start = Number(lg.settings?.playoff_week_start) || 0;
   const [rosters, bracket] = await Promise.all([
@@ -258,20 +275,26 @@ async function roiSleeperFacts(lg, prev, weekly) {
   const win = r => (st(r).wins || 0) + (st(r).ties || 0) / 2;
   const pts = r => (st(r).fpts || 0) + (st(r).fpts_decimal || 0) / 100;
   if (done || banked >= start - 1) {
-    f.s1 = [...rosters].sort((a, b) => win(b) - win(a) || pts(b) - pts(a))[0] === me;
+    const order = [...rosters].sort((a, b) => win(b) - win(a) || pts(b) - pts(a));
+    f.s1 = order[0] === me; f.s2 = order[1] === me;
     f.pl = pts(me) >= Math.max(...rosters.map(pts));
     if ((bracket || []).length) f.po = bracketRosterIds(bracket).has(me.roster_id);
   }
-  if (weekly) {
-    let w = prev?.wk != null ? prev.w || 0 : 0, wk = prev?.wk || 0;
+  if (weekly || survivor) {
+    // Weekly highs only need new weeks; the survivor game needs every week's scores, so it rereads them all
+    const all = survivor;
+    let w = !all && prev?.wk != null ? prev.w || 0 : 0, wk = all ? 0 : prev?.wk || 0;
+    const weeks = [];
     for (let k = wk + 1; k <= Math.min(banked, start - 1); k++) {
       const ms   = await api(`/league/${lg.league_id}/matchups/${k}`);
       const mine = (ms || []).find(m => m.roster_id === me.roster_id);
       const top  = Math.max(0, ...(ms || []).map(m => m.points || 0));
       if (mine && top > 0 && (mine.points || 0) >= top) w++;
+      weeks.push(Object.fromEntries((ms || []).map(m => [m.roster_id, m.points || 0])));
       wk = k;
     }
-    f.w = w; f.wk = wk;
+    if (weekly) { f.w = w; f.wk = wk; }
+    if (survivor) { const r = roiSurvivor(weeks, me.roster_id); if (r) f.sv = !!r.winner; }
   }
   return f;
 }
@@ -355,11 +378,16 @@ function roiEspnFacts(d, swid, yr, cur, prizes) {
   }
   if (regDone) {
     const seed = team.playoffSeed || 0;
-    if (cut && seed) { f.po = seed <= cut; f.s1 = seed === 1; }
+    if (cut && seed) { f.po = seed <= cut; f.s1 = seed === 1; f.s2 = seed === 2; }
     const tot = {};
     for (const w of Object.values(weeks)) for (const [id, v] of Object.entries(w)) tot[id] = (tot[id] || 0) + v;
     const mine = tot[team.id] || 0;
     if (mine > 0) f.pl = mine >= Math.max(...Object.values(tot));
+  }
+  if (prizes.survivor > 0) {
+    const ws = Object.keys(weeks).map(Number).sort((a, b) => a - b).map(k => weeks[k]);
+    const r = roiSurvivor(ws, team.id);
+    if (r) f.sv = !!r.winner;
   }
   if (prizes.weekly > 0) {
     f.w = Object.values(weeks).filter(w => { const top = Math.max(...Object.values(w)); return top > 0 && (w[team.id] || 0) >= top; }).length;
@@ -377,7 +405,7 @@ async function roiSyncEspn(ctx) {
     const ext = 'espn_' + id;
     let curD;
     let lid = ROI.leagues[ctx.extIndex[ext]] ? ctx.extIndex[ext] : null;
-    const needSched = () => !!lid && (roiPrizeOf(ROI.leagues[lid]).weekly > 0 || roiPrizeOf(ROI.leagues[lid]).points > 0);
+    const needSched = () => !!lid && (roiPrizeOf(ROI.leagues[lid]).weekly > 0 || roiPrizeOf(ROI.leagues[lid]).points > 0 || roiPrizeOf(ROI.leagues[lid]).survivor > 0);
     try { curD = await roiEspnRead(id, cur, needSched()); } catch { ctx.espnFail++; return; }
     const take = (yr, d) => {
       const f = roiEspnFinish(d, cfg.swid);
