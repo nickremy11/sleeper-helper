@@ -5,6 +5,8 @@
 --   ALTER TABLE users ADD COLUMN is_admin       INTEGER NOT NULL DEFAULT 0;
 --   ALTER TABLE eliteffl_keeper_options ADD COLUMN espn_value INTEGER;
 --   ALTER TABLE roi_leagues ADD COLUMN left_league INTEGER NOT NULL DEFAULT 0;
+--   ALTER TABLE roi_leagues ADD COLUMN prizes TEXT;
+--   ALTER TABLE roi_seasons ADD COLUMN auto_facts TEXT;
 -- New registrations explicitly insert email_verified = 0 until the OTP is confirmed.
 CREATE TABLE IF NOT EXISTS users (
   id            TEXT PRIMARY KEY,
@@ -114,6 +116,7 @@ CREATE TABLE IF NOT EXISTS roi_leagues (
   hidden     INTEGER NOT NULL DEFAULT 0,   -- 1 = left out of every total
   updated_at INTEGER NOT NULL DEFAULT 0,
   left_league INTEGER NOT NULL DEFAULT 0,  -- 1 = I'm no longer in it; still counted, listed last
+  prizes     TEXT,               -- JSON {first, second, third, playoffs, points, seed1, weekly} in dollars; drives auto winnings
   PRIMARY KEY (user_id, id)
 );
 
@@ -131,6 +134,7 @@ CREATE TABLE IF NOT EXISTS roi_seasons (
   finish      INTEGER,
   auto_finish INTEGER,
   auto_of     INTEGER,           -- teams in the league when auto_finish was read
+  auto_facts  TEXT,              -- JSON what the platform says I earned: {po, s1, pl, w, wk, done} — winnings are derived from it + the league's prizes
   updated_at  INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (user_id, league_id, season)
 );

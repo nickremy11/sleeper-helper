@@ -13,8 +13,8 @@
 const ROI = {
   owner:         null,   // S.auth.email the ledger was loaded for — reset on account switch
   loaded:        false,
-  leagues:       {},     // id → {id, name, platform, buy_in, hidden, left_league}
-  seasons:       {},     // roiKey(id, year) → {league_id, season, ext_id, dues, winnings, finish, auto_finish, auto_of}
+  leagues:       {},     // id → {id, name, platform, buy_in, hidden, left_league, prizes}
+  seasons:       {},     // roiKey(id, year) → {league_id, season, ext_id, dues, winnings, finish, auto_finish, auto_of, auto_facts}
   cur:           null,   // the NFL season being played (nflState.season)
   syncing:       false,
   synced:        false,
@@ -36,6 +36,34 @@ const roiKey   = (lid, yr) => lid + '|' + yr;
 const roiNewId = () => 'r' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
 const roiNorm  = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const roiFinish = s => s.finish ?? s.auto_finish ?? null;   // hand-entered beats the platform's
+
+// ── prizes → automatic winnings ──
+// A league can store what each prize pays (`l.prizes`). The platform sync records the FACTS of a season
+// (`s.auto_facts`: made the playoffs, #1 seed, points leader, weekly highs) and the winnings are worked out
+// here from facts × prizes — so editing a prize re-prices every year at once. Placings use the effective
+// finish (typed one wins). Anything typed into the Won cell beats all of it.
+const ROI_PRIZES = [
+  ['first', '1st place'], ['second', '2nd place'], ['third', '3rd place'],
+  ['playoffs', 'Makes the playoffs'], ['seed1', 'Regular-season #1 seed'],
+  ['points', 'Regular-season points leader'], ['weekly', 'Weekly high score (each week)'],
+];
+const roiPrizeOf   = l => l?.prizes || {};
+const roiHasPrizes = l => ROI_PRIZES.some(([k]) => roiPrizeOf(l)[k] > 0);
+const roiJson      = v => { try { return v ? (typeof v === 'string' ? JSON.parse(v) : v) : null; } catch { return null; } };
+function roiAuto(s) {
+  const l = ROI.leagues[s.league_id], p = roiPrizeOf(l), f = s.auto_facts, fin = roiFinish(s);
+  if (!roiHasPrizes(l) || (!f && fin == null)) return null;
+  const parts = [];
+  const add = (label, amt) => { if (amt > 0) parts.push({ label, amt }); };
+  if (fin >= 1 && fin <= 3) add(['1st', '2nd', '3rd'][fin - 1] + ' place', p[['first', 'second', 'third'][fin - 1]]);
+  if (f?.po) add('Made the playoffs', p.playoffs);
+  if (f?.s1) add('#1 seed', p.seed1);
+  if (f?.pl) add('Points leader', p.points);
+  if (f?.w > 0 && p.weekly > 0) add(`Weekly high × ${f.w}`, p.weekly * f.w);
+  return { amt: parts.reduce((t, x) => t + x.amt, 0), parts, done: !!f?.done };
+}
+// Typed winnings win; else what the prizes add up to; else nothing
+const roiWon = s => s.winnings ?? roiAuto(s)?.amt ?? 0;
 
 function roiMoney(n, signed) {
   if (n == null) return '';
@@ -66,7 +94,7 @@ function roiParseFinish(raw) {
   return m ? parseInt(m[0], 10) : NaN;
 }
 function roiEnsureSeason(lid, yr) {
-  return ROI.seasons[roiKey(lid, yr)] ||= { league_id: lid, season: yr, ext_id: null, dues: null, winnings: null, finish: null, auto_finish: null, auto_of: null };
+  return ROI.seasons[roiKey(lid, yr)] ||= { league_id: lid, season: yr, ext_id: null, dues: null, winnings: null, finish: null, auto_finish: null, auto_of: null, auto_facts: null };
 }
 function roiIndex() {   // {leagueId: {year: season}}
   const by = {};
@@ -76,7 +104,7 @@ function roiIndex() {   // {leagueId: {year: season}}
 function roiTally(list) {
   let dues = 0, won = 0, unpaid = 0, titles = 0;
   for (const s of list) {
-    dues += s.dues || 0; won += s.winnings || 0;
+    dues += s.dues || 0; won += roiWon(s);
     if (s.dues == null) unpaid++;
     if (roiFinish(s) === 1) titles++;
   }
@@ -89,8 +117,8 @@ async function roiLoad() {
   if (!r.ok) throw new Error(r.status === 401 ? 'Your session expired — sign in again' : 'Could not load your ledger (HTTP ' + r.status + ')');
   const d = await r.json();
   ROI.leagues = {}; ROI.seasons = {};
-  for (const l of d.leagues || []) ROI.leagues[l.id] = { ...l, hidden: !!l.hidden, left_league: !!l.left_league };
-  for (const s of d.seasons || []) ROI.seasons[roiKey(s.league_id, s.season)] = s;
+  for (const l of d.leagues || []) ROI.leagues[l.id] = { ...l, hidden: !!l.hidden, left_league: !!l.left_league, prizes: roiJson(l.prizes) || {} };
+  for (const s of d.seasons || []) ROI.seasons[roiKey(s.league_id, s.season)] = { ...s, auto_facts: roiJson(s.auto_facts) };
   ROI.loaded = true;
 }
 // Saves run one at a time, in order, so a quick run of edits can't land out of
@@ -128,8 +156,9 @@ async function roiSync() {
   ROI.syncing = true;
   ROI.syncedSleeper = !!S.userId;
   roiSetStatus('Reading your league history…');
-  const ctx = { extIndex: {}, L: new Set(), S: new Set(), created: 0, finishes: 0, espnFail: 0, errs: [] };
+  const ctx = { extIndex: {}, L: new Set(), S: new Set(), created: 0, finishes: 0, facts: 0, espnFail: 0, errs: [] };
   ctx.touch = s => ctx.S.add(roiKey(s.league_id, s.season));
+  ctx.setFacts = (s, f) => { if (f && JSON.stringify(f) !== JSON.stringify(s.auto_facts)) { s.auto_facts = f; ctx.touch(s); ctx.facts++; } };
   for (const s of Object.values(ROI.seasons)) if (s.ext_id) ctx.extIndex[s.ext_id] = s.league_id;
   try {
     await Promise.all([
@@ -145,12 +174,14 @@ async function roiSync() {
       const bits = [];
       if (ctx.created)  bits.push(ctx.created + ' new league' + (ctx.created === 1 ? '' : 's'));
       if (ctx.finishes) bits.push(ctx.finishes + ' finish' + (ctx.finishes === 1 ? '' : 'es') + ' pulled');
+      if (ctx.facts)    bits.push(ctx.facts + ' season' + (ctx.facts === 1 ? '' : 's') + ' of prize data');
       roiSetStatus('Synced' + (bits.length ? ' — ' + bits.join(', ') : ', nothing new') + (ctx.errs.length ? ' · ' + ctx.errs.join(' · ') : ''), ctx.errs.length > 0);
     }
   } finally {
     ROI.syncing = false;
     ROI.synced  = true;
   }
+  if (ROI.again) { ROI.again = false; roiSync(); }   // a prize was edited while this ran
   if (S.tab === 'roi') roiRedrawWhenIdle();
 }
 
@@ -176,7 +207,7 @@ async function roiSyncSleeper(ctx) {
   const chains = {};
   for (const id of Object.keys(byId)) (chains[rootOf(id)] ||= []).push(byId[id]);
 
-  const jobs = [];
+  const jobs = [], factJobs = [];
   for (const chain of Object.values(chains)) {
     chain.sort((a, b) => a.season - b.season);
     let lid = chain.map(lg => ctx.extIndex[lg.league_id]).find(id => id && ROI.leagues[id]);
@@ -190,6 +221,9 @@ async function roiSyncSleeper(ctx) {
       if (!s.ext_id) { s.ext_id = lg.league_id; ctx.touch(s); }   // never re-point a season someone merged
       ctx.extIndex[lg.league_id] = lid;
       if (s.ext_id === lg.league_id && s.auto_finish == null && (lg.status === 'complete' || roiMaybeOut(lg, st))) jobs.push({ s, lg });
+      // Prize facts: only for leagues that store prizes, re-read each sync until the season is complete
+      if (s.ext_id === lg.league_id && roiHasPrizes(ROI.leagues[lid]) && !s.auto_facts?.done
+          && ['in_season', 'post_season', 'complete'].includes(lg.status) && Number(lg.season) <= Number(st.season)) factJobs.push({ s, lg, l: ROI.leagues[lid] });
     }
   }
   let done = 0;
@@ -198,6 +232,48 @@ async function roiSyncSleeper(ctx) {
     if (f) { s.auto_finish = f.finish; s.auto_of = f.of; ctx.touch(s); ctx.finishes++; }
     roiSetStatus(`Reading finishes from Sleeper… ${++done} of ${jobs.length}`);
   });
+  done = 0;
+  await roiPool(factJobs, 6, async ({ s, lg, l }) => {
+    ctx.setFacts(s, await roiSleeperFacts(lg, s.auto_facts, roiPrizeOf(l).weekly > 0));
+    roiSetStatus(`Reading prize data from Sleeper… ${++done} of ${factJobs.length}`);
+  });
+}
+
+// What a Sleeper season says I earned. Regular-season facts wait until every team's record holds the
+// whole regular season; weekly highs are counted week by week as they bank (only new weeks are fetched).
+async function roiSleeperFacts(lg, prev, weekly) {
+  const done  = lg.status === 'complete';
+  const start = Number(lg.settings?.playoff_week_start) || 0;
+  const [rosters, bracket] = await Promise.all([
+    api(`/league/${lg.league_id}/rosters`),
+    api(`/league/${lg.league_id}/winners_bracket`).catch(() => []),
+  ]);
+  const me = (rosters || []).find(r => r.owner_id === S.userId || (r.co_owners || []).includes(S.userId));
+  if (!me) return null;
+  const f = { done };
+  if (!(start > 0) || lg.settings?.type === 3) return f;   // points-only / guillotine: nothing to read
+  const st  = r => r.settings || {};
+  const per = lg.settings?.league_average_match === 1 ? 2 : 1;
+  const banked = Math.min(...rosters.map(r => ((st(r).wins || 0) + (st(r).losses || 0) + (st(r).ties || 0)) / per));
+  const win = r => (st(r).wins || 0) + (st(r).ties || 0) / 2;
+  const pts = r => (st(r).fpts || 0) + (st(r).fpts_decimal || 0) / 100;
+  if (done || banked >= start - 1) {
+    f.s1 = [...rosters].sort((a, b) => win(b) - win(a) || pts(b) - pts(a))[0] === me;
+    f.pl = pts(me) >= Math.max(...rosters.map(pts));
+    if ((bracket || []).length) f.po = bracketRosterIds(bracket).has(me.roster_id);
+  }
+  if (weekly) {
+    let w = prev?.wk != null ? prev.w || 0 : 0, wk = prev?.wk || 0;
+    for (let k = wk + 1; k <= Math.min(banked, start - 1); k++) {
+      const ms   = await api(`/league/${lg.league_id}/matchups/${k}`);
+      const mine = (ms || []).find(m => m.roster_id === me.roster_id);
+      const top  = Math.max(0, ...(ms || []).map(m => m.points || 0));
+      if (mine && top > 0 && (mine.points || 0) >= top) w++;
+      wk = k;
+    }
+    f.w = w; f.wk = wk;
+  }
+  return f;
 }
 
 // A league still being played whose regular season has ended: worth looking at, because a team
@@ -241,8 +317,8 @@ async function roiSleeperFinish(lg) {
   return { finish, of: rosters.length };
 }
 
-async function roiEspnRead(id, yr) {
-  const r = await fetch(`/api/espn/fantasy/${id}?view=mTeam&view=mSettings&view=mStatus&seasonId=${yr}`, { credentials: 'include' });
+async function roiEspnRead(id, yr, sched) {   // sched adds the schedule (every week's scores) — only prize leagues need it
+  const r = await fetch(`/api/espn/fantasy/${id}?view=mTeam&view=mSettings&view=mStatus${sched ? '&view=mMatchupScore' : ''}&seasonId=${yr}`, { credentials: 'include' });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
 }
@@ -260,6 +336,36 @@ function roiEspnFinish(d, swid) {
   const out = cut && seed > cut && regular && (d.status?.currentMatchupPeriod || 0) > regular;
   return { finish: !final ? (out ? seed : null) : (cut && seed > cut ? seed : final), of: teams.length };
 }
+// What an ESPN season says I earned (same facts as Sleeper's). Points and weekly highs come off the schedule
+// — the team record can include playoff games — counting only regular-season weeks ESPN has scored.
+function roiEspnFacts(d, swid, yr, cur, prizes) {
+  const teams = d.teams || [], team = espnMyTeam(teams, swid);
+  if (!team) return null;
+  const ss = d.settings?.scheduleSettings || {};
+  const cut = ss.playoffTeamCount || 0, regular = ss.matchupPeriodCount || 0;
+  const done = (team.rankCalculatedFinal || 0) > 0 || yr < cur;
+  const f = { done };
+  const regDone = done || (regular && (d.status?.currentMatchupPeriod || 0) > regular);
+  const weeks = {};   // week → {teamId: points}
+  for (const m of d.schedule || []) {
+    if (!m.matchupPeriodId || m.matchupPeriodId > regular || !m.home || (m.winner || 'UNDECIDED') === 'UNDECIDED') continue;
+    const w = weeks[m.matchupPeriodId] ||= {};
+    w[m.home.teamId] = m.home.totalPoints || 0;
+    if (m.away) w[m.away.teamId] = m.away.totalPoints || 0;
+  }
+  if (regDone) {
+    const seed = team.playoffSeed || 0;
+    if (cut && seed) { f.po = seed <= cut; f.s1 = seed === 1; }
+    const tot = {};
+    for (const w of Object.values(weeks)) for (const [id, v] of Object.entries(w)) tot[id] = (tot[id] || 0) + v;
+    const mine = tot[team.id] || 0;
+    if (mine > 0) f.pl = mine >= Math.max(...Object.values(tot));
+  }
+  if (prizes.weekly > 0) {
+    f.w = Object.values(weeks).filter(w => { const top = Math.max(...Object.values(w)); return top > 0 && (w[team.id] || 0) >= top; }).length;
+  }
+  return f;
+}
 // ESPN keeps one league id for life, so every season shares ext_id espn_{id}.
 // Past seasons come from the current season's status.previousSeasons.
 async function roiSyncEspn(ctx) {
@@ -270,8 +376,9 @@ async function roiSyncEspn(ctx) {
   await roiPool(cfg.league_ids, 4, async id => {
     const ext = 'espn_' + id;
     let curD;
-    try { curD = await roiEspnRead(id, cur); } catch { ctx.espnFail++; return; }
     let lid = ROI.leagues[ctx.extIndex[ext]] ? ctx.extIndex[ext] : null;
+    const needSched = () => !!lid && (roiPrizeOf(ROI.leagues[lid]).weekly > 0 || roiPrizeOf(ROI.leagues[lid]).points > 0);
+    try { curD = await roiEspnRead(id, cur, needSched()); } catch { ctx.espnFail++; return; }
     const take = (yr, d) => {
       const f = roiEspnFinish(d, cfg.swid);
       if (!f) return;
@@ -283,12 +390,14 @@ async function roiSyncEspn(ctx) {
       const s = roiEnsureSeason(lid, yr);
       if (!s.ext_id) { s.ext_id = ext; ctx.touch(s); }
       if (s.ext_id === ext && f.finish != null && s.auto_finish == null) { s.auto_finish = f.finish; s.auto_of = f.of; ctx.touch(s); ctx.finishes++; }
+      if (s.ext_id === ext && roiHasPrizes(ROI.leagues[lid]) && !s.auto_facts?.done) ctx.setFacts(s, roiEspnFacts(d, cfg.swid, yr, cur, roiPrizeOf(ROI.leagues[lid])));
     };
     take(cur, curD);
     const past = (curD.status?.previousSeasons || []).map(Number).filter(y => y >= 2018 && y < cur);
     for (const yr of past) {
-      if (lid && ROI.seasons[roiKey(lid, yr)]?.auto_finish != null) continue;
-      try { take(yr, await roiEspnRead(id, yr)); } catch {}
+      const old = lid && ROI.seasons[roiKey(lid, yr)];
+      if (old && old.auto_finish != null && !(roiHasPrizes(ROI.leagues[lid]) && !old.auto_facts?.done)) continue;
+      try { take(yr, await roiEspnRead(id, yr, needSched())); } catch {}
     }
   });
 }
@@ -349,7 +458,7 @@ function roiSortValue(by, l, key) {
   const [kind, a, b] = key.split(':');
   if (kind === 'y') {
     const s = by[l.id]?.[a];
-    return !s ? null : b === 'finish' ? roiFinish(s) : s[b];
+    return !s ? null : b === 'finish' ? roiFinish(s) : b === 'winnings' ? (s.winnings ?? roiAuto(s)?.amt ?? null) : s[b];
   }
   const t = roiTally(Object.values(by[l.id] || {}));
   return a === 'roi' ? (t.dues > 0 ? t.net / t.dues : null) : t[a];
@@ -389,7 +498,14 @@ function roiCellAttrs(l, s, f) {
       a.title = 'Not paid yet' + (l.buy_in != null ? ' · buy-in ' + roiMoney(l.buy_in) : '');
     }
   } else if (f === 'winnings') {
-    if (v > 0) a.cls += ' roi-won';
+    const auto = v == null ? roiAuto(s) : null;
+    if (auto && (auto.amt > 0 || auto.done)) {
+      a.ph = roiMoney(auto.amt);
+      a.title = 'From your prizes' + (auto.done ? '' : ' so far') + ': ' + (auto.parts.map(x => `${x.label} ${roiMoney(x.amt)}`).join(' + ') || 'nothing earned') + ' · type to override';
+    } else if (v != null && roiAuto(s)) {
+      a.title = `You entered ${roiMoney(v)} · your prizes say ${roiMoney(roiAuto(s).amt)}`;
+    }
+    if ((v ?? auto?.amt) > 0) a.cls += ' roi-won';
   } else {
     if (s.auto_finish != null) {
       const src = String(s.ext_id || '').startsWith('espn_') ? 'ESPN' : 'Sleeper';
@@ -517,7 +633,7 @@ function roiDraw() {
       <tbody>${rows.map((l, i) => roiRowHtml(l, by[l.id] || {}, years, l.left_league && !rows[i - 1]?.left_league)).join('')}</tbody>
       <tfoot id="roi-foot">${roiFootHtml(by, years)}</tfoot>
     </table></div>` : `<div class="empty-state"><p>${ROI.syncing ? 'Finding your leagues…' : 'No leagues yet — sync, import your sheet, or add one.'}</p></div>`}
-    <p class="roi-hint">Blank dues = not paid yet (red for this season and later); $0 is a real amount. Faded finishes came from Sleeper/ESPN — type over one to correct it, clear it to go back. A league you missed the playoffs in fills in as soon as the regular season ends; the rest wait for the season to finish. Striped years are seasons you weren't in; hover one to add it. Leagues marked left sit at the bottom and still count. Hidden leagues stay out of every total.</p>
+    <p class="roi-hint">Blank dues = not paid yet (red for this season and later); $0 is a real amount. Faded finishes came from Sleeper/ESPN, and faded winnings are worked out from the prizes you set in ✎ — type over either to correct it, clear it to go back. A league you missed the playoffs in fills in as soon as the regular season ends; the rest wait for the season to finish. Striped years are seasons you weren't in; hover one to add it. Leagues marked left sit at the bottom and still count. Hidden leagues stay out of every total.</p>
     <div class="roi-sub">
       <div class="section-head"><h2>By Season</h2><div class="section-head-line"></div></div>
       <div id="roi-sum">${roiSummaryHtml(by)}</div>
@@ -565,6 +681,10 @@ function roiEdit(el) {
   }
   const a = roiCellAttrs(l, s, f);
   el.value = a.value; el.placeholder = a.ph; el.className = a.cls; el.title = a.title;
+  if (f === 'finish') {   // a placing can change what the prizes pay
+    const w = document.querySelector(`input[data-lid="${lid}"][data-yr="${yr}"][data-f="winnings"]`);
+    if (w) { const b = roiCellAttrs(l, s, 'winnings'); w.placeholder = b.ph; w.className = b.cls; w.title = b.title; }
+  }
 }
 function roiToggleHidden() { ROI.showHidden = !ROI.showHidden; roiDraw(); }
 function roiAddSeason(lid, yr) {
@@ -574,7 +694,7 @@ function roiAddSeason(lid, yr) {
 }
 function roiAddLeague() {
   const id = roiNewId();
-  const l = ROI.leagues[id] = { id, name: 'New league', platform: null, buy_in: null, hidden: false };
+  const l = ROI.leagues[id] = { id, name: 'New league', platform: null, buy_in: null, hidden: false, prizes: {} };
   const s = roiEnsureSeason(id, ROI.cur);
   roiSave({ leagues: [l], seasons: [s] });
   roiOpenEdit(id);
@@ -604,6 +724,8 @@ function roiEditHtml() {
       <button class="ghost-btn" onclick="roiSaveEdit()">Save</button>
       <button class="ghost-btn" onclick="roiCloseEdit()">Close</button>
     </div>
+    <div class="roi-row"><span><b>Prizes</b></span>${ROI_PRIZES.map(([k, label]) => `<label>${label} <input type="text" id="roi-p-${k}" value="${esc(roiMoney(roiPrizeOf(l)[k]))}" size="6" placeholder="$"></label>`).join('')}</div>
+    <p class="roi-note">Fill in what this league pays and the Won column fills itself in as results come in — placings once the finish is known, the others when the regular season ends, weekly highs as each week banks. It adds the prizes up (a champion who also made the playoffs gets both). Anything you type in a Won cell overrides it. Leave a prize blank if it doesn't exist or you'd rather enter it yourself. Sleeper and ESPN only.</p>
     ${manualYrs.length ? `<div class="roi-row"><span>Seasons added by hand:</span>${manualYrs.map(y => `<span class="roi-chip">${y}<button title="Remove ${y}" onclick="roiRemoveSeason('${l.id}',${y})">✕</button></span>`).join('')}</div>` : ''}
     <div class="roi-row">
       <label>Merge into <select id="roi-e-merge"><option value="">— the league this really is —</option>${others.map(o => `<option value="${o.id}">${esc(o.name)}${o.platform ? '' : ' (manual)'}</option>`).join('')}</select></label>
@@ -625,7 +747,16 @@ function roiSaveEdit() {
   l.buy_in = buy;
   l.hidden = document.getElementById('roi-e-hide').checked;
   l.left_league = document.getElementById('roi-e-left').checked;
+  const prizes = {};
+  for (const [k, label] of ROI_PRIZES) {
+    const v = roiParseMoney(document.getElementById('roi-p-' + k).value);
+    if (Number.isNaN(v)) { roiSetStatus(`${label} should be a dollar amount.`, true); return; }
+    if (v > 0) prizes[k] = v;
+  }
+  const prizesChanged = JSON.stringify(prizes) !== JSON.stringify(l.prizes || {});
+  l.prizes = prizes;
   roiSave({ leagues: [l] });
+  if (prizesChanged && roiHasPrizes(l)) { if (ROI.syncing) ROI.again = true; else roiSync(); }
   ROI.editId = null;
   roiSetStatus('Saved ' + l.name + '.');
   roiDraw();
@@ -650,6 +781,7 @@ function roiMerge() {
     if (t) {
       for (const f of ['ext_id', 'dues', 'winnings', 'finish']) if (t[f] == null) t[f] = s[f];
       if (t.auto_finish == null) { t.auto_finish = s.auto_finish; t.auto_of = s.auto_of; }
+      if (!t.auto_facts) t.auto_facts = s.auto_facts;
       moved.push(t);
     } else {
       const n = ROI.seasons[roiKey(dst.id, s.season)] = { ...s, league_id: dst.id };
@@ -657,6 +789,7 @@ function roiMerge() {
     }
   }
   if (dst.buy_in == null) dst.buy_in = src.buy_in;
+  if (!roiHasPrizes(dst)) dst.prizes = src.prizes || {};
   dst.platform ||= src.platform;   // a sheet row merged into a synced league becomes synced
   delete ROI.leagues[src.id];
   roiSave({ leagues: [dst], seasons: moved, deleteLeagues: [src.id] });
