@@ -30,9 +30,20 @@ async function wcGames(week) {
 
 // Everything about one league, read fresh: used to fill a row and again right
 // before it is sent. Throws when waiver status can't be established.
-async function wcLoadLeague(lgId, pid) {
+// live = also ask Sleeper for the roster and injuries as of this second: 'must' (throw
+// without them) when IR or a drop ahead of the claim is involved, 'try' otherwise.
+async function wcLoadLeague(lgId, pid, live) {
   const [league, rosters] = await Promise.all([api('/league/' + lgId), api(`/league/${lgId}/rosters`)]);
   const roster = (rosters || []).find(r => r.owner_id === S.userId) || (rosters || []).find(r => (r.co_owners || []).includes(S.userId));
+  let hurt = null;   // Sleeper's live player_map; our own player list can be a couple of hours old
+  if (live && roster) {
+    let mine = null;
+    try { mine = ((await wcGql(wcRosterRequest(lgId)))?.league_rosters || []).find(x => x.roster_id === roster.roster_id); } catch (_) {}
+    if (mine?.players) {
+      Object.assign(roster, { players: mine.players, reserve: mine.reserve, taxi: mine.taxi, starters: mine.starters || roster.starters });
+      hurt = mine.player_map || null;
+    } else if (live === 'must') throw new Error('Your roster didn’t load');
+  }
   const p = S.players[pid] || {}, pos = luNormPos(p.position) || p.position;
   const ctx = { league, roster, pos, rosterId: roster?.roster_id };
   ctx.block = wcLeagueBlock(league, roster)
@@ -63,13 +74,17 @@ async function wcLoadLeague(lgId, pid) {
     const value = dynasty ? (fc[id] ?? 0) : ppg;
     // A devy league names its college players with a nickname on the placeholder.
     const nick = roster.metadata?.['p_nick_' + id];
-    return { name: (x.full_name || sleeperName(x) || id) + (nick ? ` “${nick}”` : ''), pos: luNormPos(x.position) || x.position || '?', team: x.team || null,
+    const status = (hurt?.[id] || x).injury_status || '';
+    return { status, irRank: irRank(status), name: (x.full_name || sleeperName(x) || id) + (nick ? ` “${nick}”` : ''), pos: luNormPos(x.position) || x.position || '?', team: x.team || null,
       value, ppg, rank: x.search_rank ?? null,
       label: dynasty ? (fc[id] || 0).toLocaleString() : ppg != null ? ppg.toFixed(1) + ' ppg' : 'no games' };
   };
+  const ir = wcIrState({ league, roster, lock, now, info,
+    eligible: id => { const x = hurt?.[id] || S.players[id]; return x ? irEligible(x.injury_status, league.settings) : undefined; } });
   Object.assign(ctx, {
+    ir,
     kind: st.status, clearAt: st.clearAt, budget: wcBudget(league, roster), open: wcOpenSpots(league, roster),
-    choices: wcDropChoices({ league, roster, info, lock, at: st.clearAt || now }),
+    choices: wcDropChoices({ league, roster, info, lock, at: st.clearAt || now, now, ir }),
     hasValues: dynasty ? Object.keys(fc || {}).length > 0 : Object.keys(_seasonStats || {}).length > 0,
     pending,
   });
@@ -81,14 +96,14 @@ async function wcLoadLeague(lgId, pid) {
   return ctx;
 }
 
-async function wcFill(r) {
+async function wcFill(r, live) {
   r.state = 'loading'; r.err = '';
   try {
-    Object.assign(r, { ctx: await wcLoadLeague(r.lgId, WC.pid), state: 'ready' });
+    Object.assign(r, { ctx: await wcLoadLeague(r.lgId, WC.pid, live), state: 'ready' });
     const c = r.ctx;
     if (!c.block) {
       r.bid  = c.kind === 'waiver' && c.budget ? String(c.budget.min) : null;
-      r.drop = wcDefaultDrop(c.open, c.choices, c.hasValues);
+      r.picks = wcDefaultPicks(c.open, c.choices, c.hasValues, c.ir);
     }
   } catch (e) { r.state = 'error'; r.err = e.message; }
 }
@@ -102,7 +117,7 @@ async function wcStart(pid, lgIds) {
   });
   const isSl = lg => !lg.source || lg.source === 'sleeper';
   Object.assign(WC, { pid, step: 'edit', others: free.filter(lg => !isSl(lg)).map(lg => lg.name || lg.league_id),
-    rows: free.filter(isSl).map(lg => ({ lgId: lg.league_id, name: lg.name || lg.league_id, state: 'loading', sel: false, bid: null, drop: null, sent: '', err: '' })) });
+    rows: free.filter(isSl).map(lg => ({ lgId: lg.league_id, name: lg.name || lg.league_id, state: 'loading', sel: false, bid: null, picks: [''], sent: '', err: '' })) });
   if (!luCanWrite()) return;
   const rows = WC.rows, queue = [...rows];
   await Promise.all(Array.from({ length: 6 }, async () => {
@@ -114,22 +129,43 @@ function wcStop() { WC.seq++; WC.pid = null; WC.rows = []; WC.others = []; WC.st
 // ── Drawing ──
 function wcRowError(r) {
   const c = r.ctx;
-  return wcCheck({ league: c.league, roster: c.roster, budget: c.budget, kind: c.kind, bid: r.bid, drop: r.drop, choices: c.choices, addPos: c.pos });
+  return wcCheck({ league: c.league, budget: c.budget, kind: c.kind, bid: r.bid, picks: r.picks, choices: c.choices, addPos: c.pos, open: c.open, ir: c.ir });
 }
 const wcOpenRow   = r => r.state === 'ready' && !r.ctx.block && !r.ctx.mine && !r.sent;
 const wcPicked    = () => WC.rows.filter(r => r.sel && wcOpenRow(r));
 const wcWhen      = ms => new Date(ms).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-const wcDropName  = r => r.drop ? r.ctx.choices.find(c => c.pid === r.drop)?.name || 'that player' : '';
+const wcPlanOf    = r => wcPlan({ open: r.ctx.open, choices: r.ctx.choices, ir: r.ctx.ir, picks: r.picks });
+const wcNames     = (r, pids) => pids.map(p => r.ctx.choices.find(c => c.pid === p)?.name || S.players[p]?.full_name || p).join(' and ');
 const wcAddName   = () => S.players[WC.pid]?.full_name || sleeperName(S.players[WC.pid]) || WC.pid;
 
+// One menu per spot to make: drop someone, or move someone hurt to IR.
 function wcDropSelect(r, i) {
-  const opt = c => `<option value="${esc(c.pid)}"${c.pid === r.drop ? ' selected' : ''}${c.group === 'started' ? ' disabled' : ''}>${esc(c.name)} · ${esc(c.pos)} · ${esc(c.label)}${c.tag ? ` (${c.tag})` : ''}${c.group === 'started' ? ' (game started)' : ''}</option>`;
-  const grp = (k, label) => { const l = r.ctx.choices.filter(c => c.group === k); return l.length ? `<optgroup label="${label}">${l.map(opt).join('')}</optgroup>` : ''; };
-  return `<select class="wc-drop" aria-label="Player to drop in ${esc(r.name)}" onchange="wcSet(${i},'drop',this.value)">
-    ${r.ctx.open > 0 ? `<option value=""${r.drop === '' ? ' selected' : ''}>No drop (${r.ctx.open} open spot${r.ctx.open === 1 ? '' : 's'})</option>`
-      : r.drop == null ? '<option value="" selected disabled>Pick a player to drop</option>' : ''}
-    ${grp('bench', 'Bench, lowest value first')}${grp('special', 'K, D/ST and IDP')}${grp('other', 'Starting, IR and taxi')}${grp('started', 'Game started')}
-  </select>`;
+  const c = r.ctx, need = wcNeed(c.open, c.ir), many = r.picks.length > 1;
+  return `<div class="wc-drop">${r.picks.map((v, j) => {
+    const others = r.picks.filter((_, k) => k !== j), taken = p => others.includes(p) || others.includes('ir:' + p);
+    const irLeft = c.ir.free - others.filter(p => p?.startsWith('ir:')).length;
+    const o = (val, text, off) => `<option value="${esc(val)}"${val === v ? ' selected' : ''}${off ? ' disabled' : ''}>${esc(text)}</option>`;
+    const grp = (label, l) => l.length ? `<optgroup label="${label}">${l.join('')}</optgroup>` : '';
+    const drops = k => c.choices.filter(x => x.group === k).map(x => o(x.pid, `${x.name} · ${x.pos} · ${x.label}${x.tag ? ` (${x.tag})` : ''}${k === 'started' ? ' (game started)' : ''}`, k === 'started' || taken(x.pid)));
+    const toIr = c.ir.free > 0 ? c.ir.on.map(x => o('ir:' + x.pid, `${x.name} · ${x.pos} · ${x.status}${x.why ? ` (${x.why})` : ''}`, x.why || taken(x.pid) || irLeft < 1)) : [];
+    return `<select aria-label="${many ? `Spot ${j + 1}: p` : 'P'}layer to drop${toIr.length ? ' or move to IR' : ''} in ${esc(r.name)}" onchange="wcPick(${i},${j},this.value)">
+      ${!need ? `<option value=""${v === '' ? ' selected' : ''}>No drop (${c.open - c.ir.off.length} open spot${c.open - c.ir.off.length === 1 ? '' : 's'})</option>`
+        : v == null ? `<option value="" selected disabled>${toIr.length ? 'Pick a player to drop or move to IR' : 'Pick a player to drop'}</option>` : ''}
+      ${grp('Move to IR (you keep him)', toIr)}${grp('Drop: bench, lowest value first', drops('bench'))}${grp('Drop: K, D/ST and IDP', drops('special'))}${grp('Drop: starting, IR and taxi', drops('other'))}${grp('Game started', drops('started'))}
+    </select>`;
+  }).join('')}</div>`;
+}
+// What happens before the claim goes in, in order: 'drop X, Y comes off IR, Z goes on IR'.
+function wcFirst(r, plan = wcPlanOf(r)) {
+  return [plan.now.length && `drop ${wcNames(r, plan.now)}`, plan.off.length && `${wcNames(r, plan.off)} off IR`, plan.on.length && `${wcNames(r, plan.on)} to IR`].filter(Boolean).join(', ');
+}
+function wcRoomNote(r) {
+  const c = r.ctx, need = wcNeed(c.open, c.ir), first = wcFirst(r), out = [];
+  if (c.ir.off.length) out.push(`${wcNames(r, c.ir.off)} no longer qualif${c.ir.off.length > 1 ? 'y' : 'ies'} for IR, so Sleeper won’t take a move until that’s fixed.`);
+  if (c.open < 0) out.push(`Your roster is ${-c.open} over the limit.`);
+  if (need > 1) out.push(`You need ${need} spots.`);
+  if (first) out.push(`Done right away${c.kind === 'waiver' ? ', before the claim' : ''}: ${first}.`);
+  return out.join(' ');
 }
 
 function wcRowHtml(r, i) {
@@ -141,19 +177,20 @@ function wcRowHtml(r, i) {
   const c = r.ctx;
   if (c.block) return line('off', esc(c.block));
   if (c.mine) {
-    const d = Object.keys(c.mine.drops || {})[0];
-    return line('', `Claim pending${c.budget ? ` for $${Number(c.mine.settings?.waiver_bid || 0)}` : ''}${d ? `, dropping ${esc(S.players[d]?.full_name || d)}` : ''}${wcCancelBtn(r, i)}${r.err ? ` <span class="mo-bad">${esc(r.err)}</span>` : ''}`);
+    const d = Object.keys(c.mine.drops || {});
+    return line('', `Claim pending${c.budget ? ` for $${Number(c.mine.settings?.waiver_bid || 0)}` : ''}${d.length ? `, dropping ${esc(wcNames(r, d))}` : ''}${wcCancelBtn(r, i)}${r.err ? ` <span class="mo-bad">${esc(r.err)}</span>` : ''}`);
   }
   const bid = c.kind === 'waiver' && c.budget
     ? `<label class="wc-bid">$<input type="number" inputmode="numeric" min="${c.budget.min}" max="${c.budget.left}" step="1" value="${esc(r.bid)}" aria-label="Bid in ${esc(r.name)}" oninput="wcSet(${i},'bid',this.value)"></label>
        <span class="wc-left" title="FAAB left out of the season budget${c.pendingBids ? `. You have $${c.pendingBids} in other pending bids here` : ''}">$${c.budget.left}/$${c.budget.total}${c.pendingBids ? ` <em>($${c.pendingBids} pending)</em>` : ''}</span>`
     : `<span class="wc-left">${c.kind === 'waiver' ? 'Waiver order, no bid' : c.budget ? `No bid needed · $${c.budget.left}/$${c.budget.total}` : 'No bid needed'}</span>`;
   const when = c.kind === 'waiver' ? `Claim · clears ${wcWhen(c.clearAt)}` : '<strong class="wc-now">Adds now</strong>';
-  const err = r.err || (r.sel ? wcRowError(r) : '');
+  const err = r.err || (r.sel ? wcRowError(r) : ''), note = wcRoomNote(r);
   return `<div class="wc-row${r.sel ? ' on' : ''}" id="wc-row-${i}">
     <input type="checkbox" ${r.sel ? 'checked' : ''} aria-label="Include ${esc(r.name)}" onchange="wcSet(${i},'sel',this.checked)">
     <span class="wc-lg">${esc(r.name)}<small>${when}${c.pending ? '' : ' · couldn’t check for pending claims'}</small></span>
     <span class="wc-money">${bid}</span>${wcDropSelect(r, i)}
+    ${note ? `<span class="wc-note">${esc(note)}</span>` : ''}
     <span class="wc-err mo-bad" id="wc-err-${i}">${esc(err)}</span></div>`;
 }
 function wcCancelBtn(r, i) {
@@ -175,9 +212,16 @@ function wcBarHtml() {
 }
 function wcReviewHtml() {
   const picked = wcPicked(), now = picked.filter(r => r.ctx.kind === 'free_agent').length;
+  const gone = picked.filter(r => r.ctx.kind === 'waiver' && wcPlanOf(r).now.length).length;
+  const line = r => {
+    const plan = wcPlanOf(r), first = wcFirst(r, plan), waiver = r.ctx.kind === 'waiver';
+    return `<li><strong>${esc(r.name)}</strong>: ${first ? `<strong class="wc-now">first</strong> ${esc(first)}; then ` : ''}${waiver ? `claim${r.ctx.budget ? ` for $${Number(r.bid)}` : ''}` : '<strong class="wc-now">add now</strong>'}, ${plan.later.length ? 'drop ' + esc(wcNames(r, plan.later)) : first ? 'no other drop' : 'no drop'}${waiver ? ` · clears ${wcWhen(r.ctx.clearAt)}` : ''}</li>`;
+  };
   return `<div class="wc-review"><div class="rs-expand-title">Add ${esc(wcAddName())}: check before sending</div>
-    <ul>${picked.map(r => `<li><strong>${esc(r.name)}</strong>: ${r.ctx.kind === 'waiver' ? `claim${r.ctx.budget ? ` for $${Number(r.bid)}` : ''}` : '<strong class="wc-now">add now</strong>'}, ${r.drop ? 'drop ' + esc(wcDropName(r)) : 'no drop'}${r.ctx.kind === 'waiver' ? ` · clears ${wcWhen(r.ctx.clearAt)}` : ''}</li>`).join('')}</ul>
+    <ul>${picked.map(line).join('')}</ul>
     ${now ? `<p class="mo-bad">${now === 1 ? 'One of these is' : now + ' of these are'} immediate: the add and drop happen as soon as you send, and can’t be cancelled.</p>` : ''}
+    ${gone ? `<p class="mo-bad">${gone === 1 ? 'One claim needs a drop' : gone + ' claims need a drop'} made now to fix your IR. That player is gone even if the claim loses.</p>` : ''}
+    ${picked.some(r => r.ctx.kind === 'waiver' && wcPlanOf(r).reserve) ? '<p class="wv-note">IR moves are made now too, and stay in place if a claim loses.</p>' : ''}
     <div class="mo-bar"><button class="setup-btn" onclick="wcSend()">Send ${wcCounts(picked)}</button><button class="ghost-btn" onclick="wcBack()">← Back</button></div></div>`;
 }
 function wcHtml() {
@@ -225,6 +269,13 @@ function wcSet(i, what, v) {
   const e = document.getElementById('wc-err-' + i); if (e) e.textContent = r.sel ? wcRowError(r) : '';
   const bar = document.getElementById('wc-bar'); if (bar) bar.innerHTML = wcBarHtml();
 }
+// A menu changes what the others can offer, and the note, so the panel redraws.
+function wcPick(i, j, v) {
+  const r = WC.rows[i];
+  if (!r || WC.step !== 'edit' || !wcOpenRow(r)) return;
+  r.picks[j] = v; r.sel = true; r.err = '';
+  wcDraw();
+}
 function wcAll(on) { for (const r of WC.rows) if (wcOpenRow(r)) r.sel = on; wcDraw(); }
 function wcRetry(i) { const r = WC.rows[i], seq = WC.seq; wcFill(r).then(() => { if (seq === WC.seq) wcDraw(); }); wcDraw(); }
 function wcReview() { const p = wcPicked(); if (!p.length || p.some(wcRowError)) return; wcStep('review'); }
@@ -234,6 +285,36 @@ function wcBack() { wcStep('edit'); }
 // One at a time, re-reading each league first. If what was reviewed no longer
 // holds (he was claimed, the drop is gone, a claim turned into an immediate add)
 // that league fails with the reason and nothing is sent for it.
+// Room that has to exist before the claim goes in: drops first, then the IR move, so the
+// roster is never over the limit in between. `did` collects what went through.
+async function wcMakeRoom(r, plan, did) {
+  const c = r.ctx;
+  if (plan.now.length) {
+    const req = wcAddRequest({ leagueId: r.lgId, rosterId: c.rosterId, add: null, drops: plan.now });
+    const tx = (await wcGql(req))?.[req.op];
+    if (!tx?.transaction_id || tx.status === 'failed') throw new Error(`Sleeper didn’t confirm dropping ${wcNames(r, plan.now)}`);
+    did.push(`${wcNames(r, plan.now)} dropped`);
+    wcMoved(r, null, plan.now);
+  }
+  if (plan.reserve) {
+    const d = await wcGql({ op: 'roster_update_reserve', query: irReserveQuery(r.lgId, c.rosterId, plan.reserve) });
+    const got = (d?.roster_update_reserve?.reserve || []).map(String);
+    if (!d?.roster_update_reserve || got.length !== plan.reserve.length || !plan.reserve.every(p => got.includes(p))) throw new Error('Sleeper didn’t confirm the IR move');
+    if (plan.off.length) did.push(`${wcNames(r, plan.off)} off IR`);
+    if (plan.on.length) did.push(`${wcNames(r, plan.on)} to IR`);
+    const held = (RS.leagueRosters[r.lgId] || []).find(x => x.roster_id === c.rosterId);
+    if (held) held.reserve = got;
+  }
+}
+// Keep what the other tabs hold in step with a move that happened.
+function wcMoved(r, add, drops) {
+  const all = WV.rosteredByLeague[r.lgId], me = WV.myByLeague[r.lgId];
+  if (add) { all?.add(add); me?.add(add); }
+  for (const p of drops) { all?.delete(p); me?.delete(p); }
+  const held = (RS.leagueRosters[r.lgId] || []).find(x => x.roster_id === r.ctx.rosterId);
+  if (held) held.players = [...(held.players || []).filter(x => !drops.includes(x)), ...(add ? [add] : [])];
+}
+
 async function wcSend() {
   if (WC.step !== 'review') return;
   const batch = wcPicked(), pid = WC.pid;
@@ -241,39 +322,49 @@ async function wcSend() {
   wcStep('sending');
   for (const [i, r] of batch.entries()) {
     if (i) await new Promise(ok => setTimeout(ok, WC_GAP_MS));
-    const was = r.ctx;
+    const was = r.ctx, asked = wcPlanOf(r), did = [];
     try {
-      const c = await wcLoadLeague(r.lgId, pid);
+      const c = await wcLoadLeague(r.lgId, pid, asked.now.length || asked.reserve ? 'must' : 'try');
       if (c.block) throw new Error(c.block);
       if (c.mine) { r.ctx = c; throw new Error('You already have a claim in for him'); }
       const changed = c.kind !== was.kind;
       r.ctx = c;
+      const recount = r.picks.length !== Math.max(1, wcNeed(c.open, c.ir));
+      if (recount) r.picks = wcDefaultPicks(c.open, c.choices, c.hasValues, c.ir);
       if (changed) {
         r.bid = c.kind === 'waiver' && c.budget ? String(c.budget.min) : null;
         throw new Error(c.kind === 'waiver' ? 'He is on waivers here now. Check the bid and send again' : 'He can be added immediately here now. Review and send again');
       }
+      if (recount) throw new Error('Your roster or IR changed. Check the moves and send again');
       const bad = wcRowError(r);
       if (bad) throw new Error(bad);
-      const base = { leagueId: r.lgId, rosterId: c.rosterId, add: pid, drop: r.drop || null };
+      const plan = wcPlanOf(r);
+      if (JSON.stringify(plan) !== JSON.stringify(asked)) throw new Error('Your roster or IR changed. Check the moves and send again');
+      await wcMakeRoom(r, plan, did);
+      const base = { leagueId: r.lgId, rosterId: c.rosterId, add: pid, drops: plan.later };
       const req = c.kind === 'waiver' ? wcClaimRequest({ ...base, bid: c.budget ? Number(r.bid) : null }) : wcAddRequest(base);
       const tx = (await wcGql(req))?.[req.op];
       if (!tx?.transaction_id) throw new Error('Sleeper didn’t confirm this. Check the league before trying again');
       if (tx.status === 'failed') throw new Error('Sleeper refused it');
       r.sel = false; r.err = '';
-      const dropped = r.drop ? `, dropping ${wcDropName(r)}` : '';
+      const dropped = (plan.later.length ? `, dropping ${wcNames(r, plan.later)}` : '') + (did.length ? ` · ${did.join(', ')}` : '');
       if (c.kind === 'waiver') {
         c.mine = { adds: {}, drops: {}, settings: {}, leg: c.league.settings?.leg, ...tx };
         r.sent = `Claim in${c.budget ? ` for $${Number(r.bid)}` : ''}${dropped}`;
       } else {
         r.sent = `Added${dropped}`;
-        const all = WV.rosteredByLeague[r.lgId], me = WV.myByLeague[r.lgId];
-        all?.add(pid); me?.add(pid);
-        if (r.drop) { all?.delete(r.drop); me?.delete(r.drop); }
-        // The Players tab may hold this roster already.
-        const held = (RS.leagueRosters[r.lgId] || []).find(x => x.roster_id === c.rosterId);
-        if (held) held.players = [...(held.players || []).filter(x => x !== r.drop), pid];
+        wcMoved(r, pid, plan.later);
       }
-    } catch (e) { r.err = e.message; r.sel = false; }
+    } catch (e) {
+      let msg = e.message;
+      if (did.length) {
+        // Half done: say so, and show the league as it is now.
+        msg = `${did.join(', ')}, but the rest didn’t go through: ${msg}`;
+        await wcFill(r, 'must');
+        if (r.state === 'error') msg += `. ${r.err}`;
+      }
+      r.err = msg; r.sel = false;
+    }
     wcDraw();
   }
   WC.step = 'edit'; wcDraw();

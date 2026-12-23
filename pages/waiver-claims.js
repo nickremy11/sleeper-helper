@@ -121,7 +121,6 @@ function wcLeagueBlock(league, roster) {
   const live = ['in_season', 'post_season'].includes(league.status)
     || (league.status === 'pre_draft' && (st.type === 1 || st.type === 2) && st.offseason_adds === 1 && league.previous_league_id);
   if (!live) return 'Adds are closed in this league right now';
-  if (wcOpenSpots(league, roster) < 0) return `Your roster is already ${-wcOpenSpots(league, roster)} over the limit`;
   return '';
 }
 const WC_SPECIAL = { K: ['K'], DEF: ['DEF'], DL: ['DL', 'DE', 'DT', 'IDP_FLEX'], LB: ['LB', 'IDP_FLEX'], DB: ['DB', 'CB', 'S', 'IDP_FLEX'] };
@@ -134,7 +133,8 @@ function wcPosAllowed(league, pos) {
 // group: 'bench' (the only one auto-picked from) · 'special' · 'other' · 'started'
 // Kickers, D/ST and IDP are never auto-picked: FantasyCalc doesn't price them, and
 // in a devy league they are placeholders for college players.
-function wcDropChoices({ league, roster, info, lock, at }) {
+// ir = wcIrState: someone on IR who has to come off holds a spot like anyone else, so dropping him makes room.
+function wcDropChoices({ league, roster, info, lock, at, now = at, ir = null }) {
   const kept = new Set([...(roster.reserve || []), ...(roster.taxi || [])].map(String));
   const starting = new Set(league.settings?.best_ball ? [] : (roster.starters || []).map(String));
   const rows = (roster.players || []).map(String).map(pid => {
@@ -143,28 +143,94 @@ function wcDropChoices({ league, roster, info, lock, at }) {
       : kept.has(pid) || starting.has(pid) ? 'other'
       : !['QB', 'RB', 'WR', 'TE'].includes(p.pos) ? 'special' : 'bench';
     // An IR or taxi player doesn't hold an active spot, so dropping him makes no room.
-    return { pid, ...p, group, frees: !kept.has(pid), tag: kept.has(pid) ? 'IR/taxi' : starting.has(pid) ? 'starting' : '' };
+    const off = !!ir?.off.includes(pid);
+    return { pid, ...p, group, frees: !kept.has(pid) || off, nowLocked: wcStarted(lock, p.team, now),
+      tag: off ? 'has to come off IR' : kept.has(pid) ? 'IR/taxi' : starting.has(pid) ? 'starting' : '' };
   });
   const v = r => r.value ?? -1;
   return rows.sort((a, b) => v(a) - v(b) || (a.ppg ?? -1) - (b.ppg ?? -1) || (b.rank ?? 1e9) - (a.rank ?? 1e9));
 }
-// '' = no drop. null = a drop is needed but none can be suggested.
-function wcDefaultDrop(open, choices, hasValues) {
-  if (open > 0) return '';
-  return hasValues ? (choices.find(c => c.group === 'bench')?.pid ?? null) : null;
+
+// ── Making room ──
+// A row's `picks` is one entry per spot that has to be made (at least one): a player
+// id = drop him, 'ir:' + id = move him to IR, '' = nothing, null = not chosen yet.
+
+// IR as Sleeper sees it (the rules are irEligible's, passed in as eligible(pid) → true /
+// false, undefined = unknown player, skipped as Sleeper does).
+// off = on IR but no longer qualifies: Sleeper takes no adds until he is off it.
+// on = could go on IR. free = IR spots once `off` have left.
+function wcIrState({ league, roster, eligible, lock, now, info }) {
+  const slots = Number(league.settings?.reserve_slots || 0);
+  const ids = a => (a || []).map(String).filter(p => p && p !== '0');
+  const reserve = ids(roster.reserve), away = new Set([...reserve, ...ids(roster.taxi)]);
+  if (!(slots > 0)) return { off: [], on: [], free: 0, reserve };
+  const off = reserve.filter(p => eligible(p) === false);
+  const starting = new Set(league.settings?.best_ball ? [] : ids(roster.starters));
+  const on = ids(roster.players).filter(p => !away.has(p) && eligible(p)).map(pid => {
+    const p = info(pid);
+    return { pid, ...p, why: wcStarted(lock, p.team, now) ? 'game started' : starting.has(pid) ? 'starting: bench him first' : '' };
+  });
+  return { off, on, free: Math.max(0, slots - (reserve.length - off.length)), reserve };
+}
+// Spots to make: one for him, one for everybody coming off IR, plus any the roster is already over by.
+function wcNeed(open, ir) { return Math.max(0, 1 + (ir?.off.length || 0) - open); }
+
+// IR first, since that loses nobody, then the lowest-value bench players.
+function wcDefaultPicks(open, choices, hasValues, ir) {
+  const need = wcNeed(open, ir);
+  if (!need) return [''];
+  const picks = (ir?.on || []).filter(p => !p.why && ['QB', 'RB', 'WR', 'TE'].includes(p.pos))
+    .sort((a, b) => (a.irRank ?? 99) - (b.irRank ?? 99)).slice(0, Math.min(need, ir?.free || 0)).map(p => 'ir:' + p.pid);
+  const bench = hasValues ? choices.filter(c => c.group === 'bench' && !picks.includes('ir:' + c.pid)) : [];
+  while (picks.length < need) picks.push(bench.shift()?.pid ?? null);
+  return picks;
+}
+
+// What the picks mean, in the order it is done:
+//   now    dropped right away, before the claim: Sleeper takes nothing while the IR is
+//          wrong, and the man coming off it needs a spot today, not when the claim clears
+//   on/off the IR move, also right away. reserve = the new IR list, null = leave it alone
+//   later  dropped by the claim (or add) itself, so only if it goes through
+function wcPlan({ open, choices, ir, picks }) {
+  const ids = (picks || []).filter(Boolean);
+  const on = ids.filter(p => p.startsWith('ir:')).map(p => p.slice(3)), drops = ids.filter(p => !p.startsWith('ir:'));
+  const off = (ir?.off || []).filter(p => !drops.includes(p));
+  let now = [], later = drops;
+  if (ir?.off.length) {
+    now = drops.filter(p => ir.off.includes(p));
+    let short = off.length - on.length - open;
+    later = drops.filter(p => !now.includes(p));
+    // Someone whose game has started can still go later, with the claim.
+    while (short-- > 0 && later.length) now.push(later.splice(Math.max(0, later.findIndex(p => !choices.find(c => c.pid === p)?.nowLocked)), 1)[0]);
+  }
+  const reserve = on.length || off.length ? [...ir.reserve.filter(p => !off.includes(p) && !now.includes(p)), ...on] : null;
+  return { now, on, off, later, reserve };
 }
 
 // Why this claim can't be sent, or ''.
-function wcCheck({ league, roster, budget, kind, bid, drop, choices, addPos }) {
+function wcCheck({ league, budget, kind, bid, picks, choices, addPos, open, ir }) {
   if (kind !== 'waiver' && kind !== 'free_agent') return 'Can’t tell if he is on waivers here';
-  const d = drop ? choices.find(c => c.pid === String(drop)) : null;
-  if (drop && !d) return 'The player to drop is no longer on your roster';
-  if (d?.group === 'started') return `${d.name}’s game has started, so he can’t be dropped`;
-  if (wcOpenSpots(league, roster) <= 0 && !d) return 'Your roster is full: pick a player to drop';
-  if (wcOpenSpots(league, roster) <= 0 && !d.frees) return `${d.name} is on IR or taxi, so dropping him doesn’t open a spot`;
+  const need = wcNeed(open, ir), plan = wcPlan({ open, choices, ir, picks });
+  const drops = [...plan.now, ...plan.later], find = p => choices.find(c => c.pid === p);
+  if (new Set([...drops, ...plan.on]).size !== drops.length + plan.on.length) return 'The same player is picked twice';
+  for (const p of plan.on) {
+    const x = ir?.on.find(q => q.pid === p);
+    if (!x) return `${find(p)?.name || 'That player'} can’t go on IR any more`;
+    if (x.why) return `${x.name} can’t go on IR (${x.why})`;
+  }
+  if (plan.on.length > (ir?.free || 0)) return ir?.free ? `You only have ${ir.free} IR spot${ir.free === 1 ? '' : 's'}` : 'You have no free IR spot';
+  for (const p of drops) {
+    const d = find(p);
+    if (!d) return 'The player to drop is no longer on your roster';
+    if (d.group === 'started' || (plan.now.includes(p) && d.nowLocked)) return `${d.name}’s game has started, so he can’t be dropped`;
+    if (need && !d.frees) return `${d.name} is on IR or taxi, so dropping him doesn’t open a spot`;
+  }
+  const short = need - drops.length - plan.on.length;
+  if (short > 0) return need === 1 ? 'Your roster is full: pick a player to drop' : `You need ${need} spots: pick ${short} more player${short === 1 ? '' : 's'}`;
   const limit = league.settings?.['position_limit_' + String(addPos).toLowerCase()];
   if (limit > 0) {
-    const n = choices.filter(c => c.pos === addPos).length + 1 - (d?.pos === addPos ? 1 : 0);
+    // IR and taxi don't count toward it (Sleeper's rule).
+    const n = 1 + choices.filter(c => c.pos === addPos && c.frees && !drops.includes(c.pid) && !plan.on.includes(c.pid)).length;
     if (n > limit) return `This league allows ${limit} ${addPos}${limit === 1 ? '' : 's'}: drop one to add another`;
   }
   if (kind === 'waiver' && budget) {
@@ -176,17 +242,18 @@ function wcCheck({ league, roster, budget, kind, bid, drop, choices, addPos }) {
 }
 
 // ── Requests ── the operations sleeper.com sends. Each → {op, query, variables} for sleeperGql.
-function wcIds(leagueId, rosterId, add, drop) {
+function wcIds(leagueId, rosterId, add, drops = []) {
   if (!/^\d+$/.test(String(leagueId))) throw new Error('Not a Sleeper league: ' + leagueId);
   const rid = Number(rosterId);
   if (!Number.isInteger(rid) || rid <= 0) throw new Error('Bad roster id: ' + rosterId);
-  for (const p of [add, drop]) if (p && !/^[A-Za-z0-9]+$/.test(String(p))) throw new Error('Bad player id: ' + p);
-  if (!add) throw new Error('No player to add');
-  return { leagueId: String(leagueId), k_adds: [String(add)], v_adds: [rid], k_drops: drop ? [String(drop)] : [], v_drops: drop ? [rid] : [] };
+  for (const p of [add, ...drops]) if (p != null && !/^[A-Za-z0-9]+$/.test(String(p))) throw new Error('Bad player id: ' + p);
+  if (!add && !drops.length) throw new Error('No player to add');
+  return { leagueId: String(leagueId), k_adds: add ? [String(add)] : [], v_adds: add ? [rid] : [], k_drops: drops.map(String), v_drops: drops.map(() => rid) };
 }
 const WC_TX_FIELDS = 'transaction_id type status leg adds drops roster_ids settings created';
-function wcClaimRequest({ leagueId, rosterId, add, drop, bid }) {
-  const variables = wcIds(leagueId, rosterId, add, drop);
+function wcClaimRequest({ leagueId, rosterId, add, drops, bid }) {
+  if (!add) throw new Error('No player to add');
+  const variables = wcIds(leagueId, rosterId, add, drops);
   if (bid != null) {
     if (!Number.isInteger(bid) || bid < 0) throw new Error('Bad bid: ' + bid);
     variables.k_settings = ['waiver_bid']; variables.v_settings = [bid];
@@ -195,8 +262,9 @@ function wcClaimRequest({ leagueId, rosterId, add, drop, bid }) {
     submit_waiver_claim(league_id: $leagueId, k_adds: $k_adds, v_adds: $v_adds, k_drops: $k_drops, v_drops: $v_drops, k_settings: $k_settings, v_settings: $v_settings) { ${WC_TX_FIELDS} }
   }` };
 }
-function wcAddRequest({ leagueId, rosterId, add, drop }) {
-  return { op: 'league_create_transaction', variables: { ...wcIds(leagueId, rosterId, add, drop), type: 'free_agent' },
+// Happens at once. add = null only drops.
+function wcAddRequest({ leagueId, rosterId, add, drops }) {
+  return { op: 'league_create_transaction', variables: { ...wcIds(leagueId, rosterId, add, drops), type: 'free_agent' },
     query: `mutation league_create_transaction($leagueId: String!, $type: String!, $k_adds: [String], $v_adds: [Int], $k_drops: [String], $v_drops: [Int]) {
     league_create_transaction(league_id: $leagueId, type: $type, k_adds: $k_adds, v_adds: $v_adds, k_drops: $k_drops, v_drops: $v_drops) { ${WC_TX_FIELDS} }
   }` };
@@ -212,6 +280,11 @@ function wcPlayersRequest(leagueId) {
   if (!/^\d+$/.test(String(leagueId))) throw new Error('Not a Sleeper league: ' + leagueId);
   return { op: 'league_players', variables: {}, query: `query league_players { league_players(league_id: "${leagueId}") { player_id settings } }` };
 }
+// The rosters as they are this second, with current injury statuses (REST can be a few seconds behind).
+function wcRosterRequest(leagueId) {
+  if (!/^\d+$/.test(String(leagueId))) throw new Error('Not a Sleeper league: ' + leagueId);
+  return { op: 'league_rosters', variables: {}, query: `query league_rosters { league_rosters(league_id: "${leagueId}") { roster_id players starters reserve taxi player_map } }` };
+}
 function wcPendingRequest(leagueId, rosterId) {
   wcIds(leagueId, rosterId, '1');
   return { op: 'league_transactions_filtered', variables: {}, query: `query league_transactions_filtered {
@@ -220,4 +293,4 @@ function wcPendingRequest(leagueId, rosterId) {
 }
 
 if (typeof module !== 'undefined') module.exports = { wcParts, wcZoned, wcWeekLock, wcGameLock, wcStarted, wcStatus, wcOpenSpots, wcBudget,
-  wcLeagueBlock, wcPosAllowed, wcDropChoices, wcDefaultDrop, wcCheck, wcClaimRequest, wcAddRequest, wcCancelRequest, wcPlayersRequest, wcPendingRequest };
+  wcLeagueBlock, wcPosAllowed, wcDropChoices, wcIrState, wcNeed, wcDefaultPicks, wcPlan, wcCheck, wcClaimRequest, wcAddRequest, wcCancelRequest, wcPlayersRequest, wcRosterRequest, wcPendingRequest };

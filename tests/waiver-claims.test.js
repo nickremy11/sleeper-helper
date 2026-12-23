@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const W = require('../pages/waiver-claims.js');
+const I = require('../pages/app/ir-swap.js');
 
 // Week 15 2026, kickoffs in UTC. Thu 17 Dec 8:15 PM ET … Mon 21 Dec 8:15 PM ET
 const games = [
@@ -69,12 +70,14 @@ const choices = (o = {}) => W.wcDropChoices({ league: o.league || league(), rost
 
 test('default drop: lowest-value bench player, never a starter, kicker or IR', () => {
   assert.strictEqual(W.wcOpenSpots(league(), roster()), 0);
-  assert.strictEqual(W.wcDefaultDrop(0, choices(), true), '4');
-  assert.strictEqual(W.wcDefaultDrop(1, choices(), true), '');
-  assert.strictEqual(W.wcDefaultDrop(0, choices(), false), null);   // values didn't load: don't guess
-  assert.strictEqual(W.wcDefaultDrop(0, choices({ at: pt(18, 12) }), true), '5');    // SEA has kicked off
-  assert.strictEqual(W.wcDefaultDrop(0, choices({ at: pt(23, 8) }), true), '4');     // a claim clearing after the week
-  assert.strictEqual(W.wcDefaultDrop(0, choices({ league: league({ best_ball: 1 }) }), true), '2');   // best ball has no starters
+  const first = (open, c, v) => { const p = W.wcDefaultPicks(open, c, v, null); assert.strictEqual(p.length, 1); return p[0]; };
+  assert.strictEqual(first(0, choices(), true), '4');
+  assert.strictEqual(first(1, choices(), true), '');
+  assert.strictEqual(first(0, choices(), false), null);   // values didn't load: don't guess
+  assert.strictEqual(first(0, choices({ at: pt(18, 12) }), true), '5');    // SEA has kicked off
+  assert.strictEqual(first(0, choices({ at: pt(23, 8) }), true), '4');     // a claim clearing after the week
+  assert.strictEqual(first(0, choices({ league: league({ best_ball: 1 }) }), true), '2');   // best ball has no starters
+  assert.deepStrictEqual(W.wcDefaultPicks(-1, choices(), true, null), ['4', '5']);          // one over the limit: two drops
 });
 
 test('FAAB left', () => {
@@ -86,59 +89,71 @@ test('leagues that take no adds', () => {
   assert.strictEqual(W.wcLeagueBlock(league(), roster()), '');
   assert.match(W.wcLeagueBlock(league({ disable_adds: 1 }), roster()), /turned off/);
   assert.match(W.wcLeagueBlock({ ...league(), status: 'complete' }, roster()), /closed/);
-  assert.match(W.wcLeagueBlock(league(), roster({ reserve: [] })), /1 over/);
+  assert.strictEqual(W.wcLeagueBlock(league(), roster({ reserve: [] })), '');   // over the limit: drop more instead
   assert.strictEqual(W.wcPosAllowed(league(), 'K'), false);
   assert.strictEqual(W.wcPosAllowed(league(), 'WR'), true);
 });
 
 test('what stops a claim', () => {
-  const chk = o => W.wcCheck({ league: league(o.lg), roster: roster(), budget: W.wcBudget(league(), roster()), kind: 'waiver', bid: '5', drop: '4', choices: choices(), addPos: 'RB', ...o });
+  const chk = o => W.wcCheck({ league: league(o.lg), open: 0, ir: null, budget: W.wcBudget(league(), roster()), kind: 'waiver', bid: '5', picks: ['4'], choices: choices(), addPos: 'RB', ...o });
   assert.strictEqual(chk({}), '');
   assert.match(chk({ bid: '0' }), /minimum/);
   assert.match(chk({ bid: '231' }), /only have \$230/);
   assert.match(chk({ bid: '2.5' }), /whole-dollar/);
   assert.match(chk({ bid: '' }), /whole-dollar/);
-  assert.match(chk({ drop: null }), /full/);
-  assert.match(chk({ drop: '7' }), /IR or taxi/);
-  assert.match(chk({ drop: '99' }), /no longer/);
+  assert.match(chk({ picks: [null] }), /full/);
+  assert.match(chk({ picks: ['7'] }), /IR or taxi/);
+  assert.match(chk({ picks: ['99'] }), /no longer/);
   assert.match(chk({ choices: choices({ at: pt(18, 12) }) }), /has started/);
   assert.match(chk({ kind: undefined }), /Can’t tell/);
   assert.strictEqual(chk({ kind: 'free_agent', bid: null }), '');
   assert.match(chk({ lg: { position_limit_qb: 1 }, addPos: 'QB' }), /allows 1 QB/);
-  assert.strictEqual(chk({ lg: { position_limit_qb: 1 }, addPos: 'QB', drop: '1' }), '');
+  assert.strictEqual(chk({ lg: { position_limit_qb: 1 }, addPos: 'QB', picks: ['1'] }), '');
+  assert.match(chk({ open: -1, picks: ['4', null] }), /need 2 spots: pick 1 more/);
+  assert.match(chk({ open: -1, picks: ['4', '4'] }), /twice/);
+  assert.strictEqual(chk({ open: -1, picks: ['4', '5'] }), '');
+  assert.strictEqual(chk({ lg: { position_limit_te: 1 }, addPos: 'TE' }), '');   // the TE on IR doesn't count
 });
 
 test('requests match what sleeper.com sends', () => {
-  const c = W.wcClaimRequest({ leagueId: '123', rosterId: 3, add: '13346', drop: '5995', bid: 12 });
+  const c = W.wcClaimRequest({ leagueId: '123', rosterId: 3, add: '13346', drops: ['5995'], bid: 12 });
   assert.deepStrictEqual(c.variables, { leagueId: '123', k_adds: ['13346'], v_adds: [3], k_drops: ['5995'], v_drops: [3], k_settings: ['waiver_bid'], v_settings: [12] });
-  const w = W.wcClaimRequest({ leagueId: '123', rosterId: 3, add: 'DEN', drop: null, bid: null });
+  const w = W.wcClaimRequest({ leagueId: '123', rosterId: 3, add: 'DEN', drops: [], bid: null });
   assert.ok(!('k_settings' in w.variables));
   assert.deepStrictEqual(w.variables.k_drops, []);
-  const a = W.wcAddRequest({ leagueId: '123', rosterId: 3, add: '1', drop: '2' });
+  const a = W.wcAddRequest({ leagueId: '123', rosterId: 3, add: '1', drops: ['2', '3'] });
+  assert.deepStrictEqual([a.variables.k_drops, a.variables.v_drops], [['2', '3'], [3, 3]]);
+  assert.deepStrictEqual(W.wcAddRequest({ leagueId: '123', rosterId: 3, add: null, drops: ['2'] }).variables.k_adds, []);
+  assert.throws(() => W.wcAddRequest({ leagueId: '123', rosterId: 3, add: null, drops: [] }));
   assert.strictEqual(a.variables.type, 'free_agent');
   assert.ok(!('k_settings' in a.variables));
   assert.match(W.wcCancelRequest({ leagueId: '123', transactionId: '456', leg: 15 }).query, /league_id: "123", leg: 15, transaction_id: "456"/);
-  for (const bad of [{ leagueId: 'espn_1' }, { rosterId: 0 }, { add: '1"' }, { add: null }, { bid: -1 }, { bid: 1.5 }])
-    assert.throws(() => W.wcClaimRequest({ leagueId: '123', rosterId: 3, add: '1', drop: '2', bid: 1, ...bad }));
+  for (const bad of [{ leagueId: 'espn_1' }, { rosterId: 0 }, { add: '1"' }, { add: null }, { bid: -1 }, { bid: 1.5 }, { drops: ['2"'] }, { drops: [null, '2"'] }])
+    assert.throws(() => W.wcClaimRequest({ leagueId: '123', rosterId: 3, add: '1', drops: ['2'], bid: 1, ...bad }));
   assert.throws(() => W.wcCancelRequest({ leagueId: '123', transactionId: '4"', leg: 1 }));
 });
 
 // ── The panel's loader and sender (app/claims.js), with Sleeper stubbed ──
 const vm = require('node:vm'), fs = require('node:fs'), path = require('node:path');
-function panel({ pending = [], rosters, days = '1111111' } = {}) {
-  const sent = [], lg = { ...league({ leg: 15, daily_waivers: 1, daily_waivers_days: base4(days), daily_waivers_hour: 8 }), scoring_settings: {} };
+function panel({ pending = [], rosters, days = '1111111', inj = {}, set = {}, fail } = {}) {
+  const sent = [], lg = { ...league({ ...set, leg: 15, daily_waivers: 1, daily_waivers_days: base4(days), daily_waivers_hour: 8 }), scoring_settings: {} };
   const state = { rosters: rosters || [{ ...roster(), owner_id: 'me' }] };
-  const ctx = { ...W, console, setTimeout, Date, document: { getElementById: () => null, activeElement: null },
-    S: { userId: 'me', players: Object.fromEntries([...Object.entries(people), ['50', ['New Guy', 'WR']]].map(([id, p]) => [id, { full_name: p[0], position: p[1], team: 'BUF' }])), nflState: { season: '2026', leg: 15 } },
+  const ctx = { ...W, ...I, irRank: s => ['IR', 'PUP', 'Out'].indexOf(s), console, setTimeout, Date, document: { getElementById: () => null, activeElement: null },
+    S: { userId: 'me', players: Object.fromEntries([...Object.entries(people), ['50', ['New Guy', 'WR']]].map(([id, p]) => [id, { full_name: p[0], position: p[1], team: 'BUF', injury_status: inj[id] ?? (id === '7' ? 'IR' : null) }])), nflState: { season: '2026', leg: 15 } },
     WV: { fcMap: Object.fromEntries(Object.entries(people).map(([id, p]) => [id, p[2]])), rosteredByLeague: { 77: new Set() }, myByLeague: { 77: new Set() } }, RS: { leagueRosters: {} }, _seasonStats: { 1: {} },
     api: async p => p.endsWith('/rosters') ? state.rosters : lg, luNormPos: p => p, sleeperName: p => p?.full_name, playerSeasonPpg: () => 5, luCanWrite: () => true, esc: String,
     wvLeagues: () => [{ league_id: '77', name: 'L' }],
     // Every game a day away, so nothing is locked whenever this runs.
     fetch: async () => ({ ok: true, json: async () => games.map(g => ({ ...g, kickoff: new Date(Date.now() + 864e5).toISOString() })) }),
-    sleeperGql: async ({ op, variables }) => {
+    sleeperGql: async ({ op, variables, query }) => {
       if (op === 'league_players') return { league_players: [] };
       if (op === 'league_transactions_filtered') return { [op]: pending };
-      sent.push({ op, variables }); return { [op]: { transaction_id: '9', status: 'pending', adds: { 50: 3 }, settings: {} } };
+      if (op === 'league_rosters') return { [op]: state.rosters.map(r => ({ ...r, player_map: null })) };
+      sent.push({ op, variables, query });
+      if (op === fail) throw new Error('nope');
+      if (op === 'roster_update_reserve') { const reserve = JSON.parse(query.match(/reserve: (\[.*?\])/)[1]); state.rosters[0].reserve = reserve; return { [op]: { reserve } }; }
+      if (op === 'league_create_transaction') state.rosters[0].players = [...state.rosters[0].players.filter(p => !variables.k_drops.includes(p)), ...variables.k_adds];
+      return { [op]: { transaction_id: '9', status: 'pending', adds: { 50: 3 }, settings: {} } };
     } };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../pages/app/claims.js'), 'utf8') + ';this.WC = WC;', ctx);
@@ -182,4 +197,98 @@ test('panel: a claim that turned into an immediate add is not sent', async () =>
   await p.ctx.wcSend();
   assert.strictEqual(p.sent.length, 0);
   assert.match(r.err, /added immediately here now/);
+});
+
+// ── Making room: IR moves and several drops ──
+// 6 active spots; '7' is the man on IR. reserve_allow_out lets an Out player go there.
+const irSt = { reserve_slots: 1, reserve_allow_out: 1 };
+const go = async p => { p.ctx.WC.rows[0].sel = true; p.ctx.WC.step = 'review'; await p.ctx.wcSend(); return p.ctx.WC.rows[0]; };
+const J = v => JSON.parse(JSON.stringify(v));   // out of the vm's realm
+
+test('panel: a hurt bench player goes to IR instead of anyone being dropped', async () => {
+  const p = panel({ set: { ...irSt, reserve_slots: 2 }, inj: { 5: 'Out' } });
+  await p.ctx.wcStart('50');
+  const r = p.ctx.WC.rows[0];
+  assert.deepStrictEqual(J(r.picks), ['ir:5']);
+  await go(p);
+  assert.deepStrictEqual(p.sent.map(s => s.op), ['roster_update_reserve', 'submit_waiver_claim']);
+  assert.match(p.sent[0].query, /reserve: \["7","5"\]/);
+  assert.deepStrictEqual(J(p.sent[1].variables.k_drops), []);
+  assert.match(r.sent, /Good Stash to IR/);
+});
+
+test('panel: healthy on IR, swapped for a hurt player, then one drop with the claim', async () => {
+  const p = panel({ set: irSt, inj: { 7: 'Questionable', 5: 'Out' } });
+  await p.ctx.wcStart('50');
+  assert.deepStrictEqual(J(p.ctx.WC.rows[0].picks), ['ir:5', '4']);
+  const r = await go(p);
+  assert.strictEqual(r.err, '');
+  assert.deepStrictEqual(p.sent.map(s => s.op), ['roster_update_reserve', 'submit_waiver_claim']);
+  assert.match(p.sent[0].query, /reserve: \["5"\]/);
+  assert.deepStrictEqual(J(p.sent[1].variables.k_drops), ['4']);
+});
+
+test('panel: healthy on IR and nobody to swap: one drop now, one with the claim', async () => {
+  const p = panel({ set: irSt, inj: { 7: '' } });
+  await p.ctx.wcStart('50');
+  const r = p.ctx.WC.rows[0];
+  assert.deepStrictEqual(J(r.picks), ['4', '5']);
+  assert.match(p.ctx.wcRoomNote(r), /need 2 spots.*before the claim: drop Deep WR, Hurt TE off IR/);
+  p.ctx.WC.rows[0].sel = true;
+  assert.match(p.ctx.wcReviewHtml(), /gone even if the claim loses/);
+  await go(p);
+  assert.deepStrictEqual(p.sent.map(s => s.op), ['league_create_transaction', 'roster_update_reserve', 'submit_waiver_claim']);
+  assert.deepStrictEqual(J([p.sent[0].variables.k_adds, p.sent[0].variables.k_drops, p.sent[2].variables.k_drops]), [[], ['4'], ['5']]);
+  assert.match(p.sent[1].query, /reserve: \[\]/);
+});
+
+test('panel: dropping the healthy man on IR himself', async () => {
+  const p = panel({ set: irSt, inj: { 7: '' } });
+  await p.ctx.wcStart('50');
+  p.ctx.WC.rows[0].picks = ['7', '4'];
+  await go(p);
+  assert.deepStrictEqual(p.sent.map(s => s.op), ['league_create_transaction', 'submit_waiver_claim']);
+  assert.deepStrictEqual(J([p.sent[0].variables.k_drops, p.sent[1].variables.k_drops]), [['7'], ['4']]);
+});
+
+test('panel: over the limit: every drop rides with the claim', async () => {
+  const p = panel({ rosters: [{ ...roster({ reserve: [] }), owner_id: 'me' }] });
+  await p.ctx.wcStart('50');
+  await go(p);
+  assert.strictEqual(p.sent.length, 1);
+  assert.deepStrictEqual(J(p.sent[0].variables.k_drops), ['7', '4']);
+});
+
+test('panel: IR changed since the review: nothing is sent', async () => {
+  const p = panel({ set: irSt });
+  await p.ctx.wcStart('50');
+  p.ctx.S.players['7'].injury_status = '';
+  const r = await go(p);
+  assert.strictEqual(p.sent.length, 0);
+  assert.match(r.err, /IR changed/);
+  assert.strictEqual(r.picks.length, 2);
+});
+
+test('panel: the claim fails after the IR move: says what went through', async () => {
+  const p = panel({ set: irSt, inj: { 7: '' }, fail: 'submit_waiver_claim' });
+  await p.ctx.wcStart('50');
+  const r = await go(p);
+  assert.match(r.err, /Deep WR dropped, Hurt TE off IR, but the rest didn’t go through: nope/);
+  assert.strictEqual(r.ctx.ir.off.length, 0);
+  assert.strictEqual(r.picks.length, 1);      // re-read: one spot left to make
+});
+
+test('panel: if the first drop is refused, nothing else is sent', async () => {
+  const p = panel({ set: irSt, inj: { 7: '' }, fail: 'league_create_transaction' });
+  await p.ctx.wcStart('50');
+  const r = await go(p);
+  assert.strictEqual(p.sent.length, 1);
+  assert.strictEqual(r.err, 'nope');
+});
+
+test('starters and players whose game has started can’t go on IR', () => {
+  const s = W.wcIrState({ league: league({ ...irSt, reserve_slots: 3 }), roster: roster(), lock: W.wcWeekLock(games, 2, 0), now: pt(18, 12),
+    info, eligible: p => ['2', '4', '5', '7'].includes(p) });
+  assert.deepStrictEqual(s.on.map(x => [x.pid, x.why.split(':')[0]]), [['2', 'starting'], ['4', 'game started'], ['5', '']]);
+  assert.strictEqual(s.free, 2);
 });
