@@ -41,6 +41,9 @@ const WV_HINT = {
 };
 
 function renderWaivers() {
+  // A load finishing redraws the whole tab: keep the cursor in the search box.
+  const box = document.getElementById('wv-search');
+  const caret = box && box === document.activeElement ? box.selectionStart : null;
   const isDyn = WV.mode === 'dynasty';
   const view  = wvView();
   const msg   = s => `<span style="font-family:var(--font-body),serif;font-size:0.82rem;font-style:italic;color:var(--brown-light);">${s}</span>`;
@@ -69,11 +72,18 @@ function renderWaivers() {
       <button class="setup-btn" id="wv-load-btn" onclick="loadWaiverData()" style="height:32px;" ${WV.loading ? 'disabled' : ''}>${WV.loading ? 'Loading…' : WV.loaded ? '↻ Refresh' : 'Load'}</button>
       <span class="setup-status" id="wv-load-status" style="margin:0;"></span>
       ${WV.loaded && WV.skippedCount > 0 ? `<span class="setup-status" style="margin:0;font-style:italic;">— ${WV.skippedCount} league${WV.skippedCount > 1 ? 's' : ''} skipped (draft not yet complete)</span>` : ''}
+      <input type="search" class="search-input" id="wv-search" style="flex:0 1 300px;margin-left:auto;" placeholder="Search any player…" aria-label="Search any player" autocomplete="off"
+        value="${esc(WV.q)}" oninput="wvSearch(this)" />
     </div>
     <div id="wv-table-wrap">
       ${WV.loaded ? wvRenderTable() : WV.loading ? loading(isDyn ? 'Scanning dynasty leagues' : 'Loading redraft rosters') : `<div class="empty-state"><p>Click Load to pull rosters</p></div>`}
     </div>
   </div>`);
+  if (caret != null) {
+    const el = document.getElementById('wv-search');
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(caret, caret);
+  }
 
   if (autoLoad) loadWaiverData();
   if (view === 'trending') wvEnsureTrend();
@@ -85,8 +95,65 @@ function wvRedrawBody() {
   if (wrap && WV.loaded) wrap.innerHTML = wvRenderTable();
 }
 
+// ── Player search ────────────────────────────────────────────────────────────
+// Anyone in Sleeper's player map, whether or not the current view lists him
+// (below the FC cutoff, not trending, not ranked). While there is text in the
+// box the results stand in for the view's table; clearing it brings that back.
+const WV_SEARCH_MIN = 2;
+const WV_SEARCH_MAX = 25;
+
+const wvSearching = () => normName(WV.q).length >= WV_SEARCH_MIN;
+
+function wvSearch(input) {
+  // The claim panel on screen is the only record of what is being sent.
+  if (WC.step === 'sending') { input.value = WV.q; return; }
+  const was = wvSearching();
+  WV.q = input.value;
+  if (!was && !wvSearching()) return;
+  WV.expandedKey = null;
+  wcStop();
+  wvRedrawBody();
+}
+
+// Matches on the normalised name ("jamarr", "amon ra"): names or surnames that
+// start with the text first, then Sleeper's own search rank.
+function wvSearchPids(q) {
+  if (!WV.names) WV.names = Object.entries(S.players).map(([pid, p]) => [pid, normName(sleeperName(p))]);
+  const k = normName(q);
+  const hits = [];
+  for (const [pid, name] of WV.names) {
+    if (!name.includes(k)) continue;
+    hits.push({ pid, start: (' ' + name).includes(' ' + k) ? 0 : 1, rank: S.players[pid].search_rank ?? 1e9 });
+  }
+  return hits.sort((a, b) => a.start - b.start || a.rank - b.rank).map(h => h.pid);
+}
+
+function wvSearchHtml() {
+  const pids = wvSearchPids(WV.q);
+  if (!pids.length) return `<div class="empty-state"><p>No player matches “${esc(WV.q.trim())}”</p></div>`;
+  const ss = PPG_PPR_SCORING, dyn = WV.mode === 'dynasty';
+  const total = wvLeagues().filter(lg => WV.rosteredByLeague[lg.league_id]).length;
+  const num = (v, dp = 1) => `<td class="wv-num">${v != null ? (dp ? v.toFixed(dp) : v.toLocaleString()) : '<span style="color:var(--brown-light);">—</span>'}</td>`;
+  const heads = ['Player', 'Pos', ...(dyn ? ['FC Value'] : []), '# Available', 'Mine', 'PPG', WV.projWeek ? `Wk ${WV.projWeek} Proj` : 'Proj'];
+  const body = pids.slice(0, WV_SEARCH_MAX).map(pid => {
+    const p = S.players[pid], av = wvAvailability(pid), line = WV.weekProj[pid];
+    const pos = crNormPos(p.position) || luNormPos(p.position) || p.position || '';
+    const row = { pid, name: sleeperName(p) || pid, team: p.team || 'FA' };
+    return `<tr><td>${wvNameCell(row)}</td><td><span class="rs-pos rs-pos-${esc(pos)}">${esc(pos)}</span></td>`
+      + (dyn ? num(WV.fcMap[pid] ?? null, 0) : '')
+      + `<td class="wv-num">${av.leagues.length}</td><td class="wv-num">${av.mine || ''}</td>`
+      + num(playerSeasonPpg(pid, ss)) + num(line ? computeProjPts(line, ss) : null) + '</tr>'
+      + wvExpandRow(row, heads.length);
+  }).join('');
+  const more = pids.length > WV_SEARCH_MAX ? ` Showing the first ${WV_SEARCH_MAX} of ${pids.length} matches.` : '';
+  return `<p class="wv-note">Every player, checked against your ${total} ${WV.mode} league${total === 1 ? '' : 's'}. Clear the search to go back to the list. PPG and projection use Sleeper default PPR.${more}</p>
+    <div style="overflow-x:auto;"><table class="rs-table">
+    <thead><tr>${heads.map(h => `<th style="cursor:default;">${esc(h)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
 function wvSetView(v) {
   if (wvView() === v) return;
+  WV.q = '';   // picking a view means wanting its list
   WV.views[WV.mode] = v;
   WV.expandedKey = null;
   wvSavePrefs();
@@ -238,7 +305,7 @@ function wvNameCell(row) {
 }
 // Top available narrowed to one league → claims there only. null = every league.
 function wvOneLeague() {
-  return wvView() === 'ranks' && WV.rankLayout === 'list' && wvLeagues().some(lg => lg.league_id === WV.listLeagueId) ? [WV.listLeagueId] : null;
+  return !wvSearching() && wvView() === 'ranks' && WV.rankLayout === 'list' && wvLeagues().some(lg => lg.league_id === WV.listLeagueId) ? [WV.listLeagueId] : null;
 }
 function wvExpandRow(row, colSpan) {
   if (WV.expandedKey !== row.pid) return '';
@@ -839,6 +906,7 @@ function wvGridHtml() {
 }
 
 function wvRenderTable() {
+  if (wvSearching()) return wvSearchHtml();
   const view = wvView();
   if (view === 'ranks') return wvRanksHtml();
   if (view === 'trending') return wvTrendHtml();

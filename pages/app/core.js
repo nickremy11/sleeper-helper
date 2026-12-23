@@ -101,6 +101,8 @@ const WV = {
   listLeagueId:       '__all',  // Top available: one league id, or '__all' (WV_LIST_ALL)
   listPos:            'ALL',
   listShown:          50,
+  q:                  '',    // player search box (wvSearch) — any player, not just the view's list
+  names:              null,  // [[pid, normalised name]] for it, built on first use
   expandedKey:        null,
   sortCol:            'adjVal',
   sortDir:            -1,

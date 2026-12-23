@@ -26,7 +26,7 @@ const GUIDE = [
     { name:'Players',          tab:'rostership', espn:true,
       desc:'How many of your leagues each of your players is on. Click a name to see who owns him in every league, with that team’s playoff odds and a side-by-side roster comparison — search reaches players you don’t own too.' },
     { name:'Waivers',          tab:'waivers',    espn:true, write:'Sends claims',
-      desc:'Dynasty or redraft leagues, three ways to look. FC Value (dynasty): the best free agents left across your leagues by FantasyCalc value. Trending: Sleeper’s most-added players and how many of your leagues have each one free. vs Rankings: a My Ranks set or an uploaded CSV, either as a grid over one league (your players in green, free agents in yellow) or as the top ranked players still available, with season PPG and next week’s projection. Click a player to put in a claim across your Sleeper leagues: a bid, your FAAB left and who to drop in each, all reviewed before anything is sent.' },
+      desc:'Dynasty or redraft leagues, three ways to look. FC Value (dynasty): the best free agents left across your leagues by FantasyCalc value. Trending: Sleeper’s most-added players and how many of your leagues have each one free. vs Rankings: a My Ranks set or an uploaded CSV, either as a grid over one league (your players in green, free agents in yellow) or as the top ranked players still available, with season PPG and next week’s projection. The search box finds any player, listed or not. Click a player to put in a claim across your Sleeper leagues: a bid, your FAAB left and who to drop in each, all reviewed before anything is sent.' },
   ]},
   { title: 'Trades', note: 'Finding, weighing and sending trades.', items: [
     { name:'Open Trades',      tab:'trades',
