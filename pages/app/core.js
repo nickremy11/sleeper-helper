@@ -99,7 +99,7 @@ const WV = {
   myByLeague:         {},  // {lgId: Set<pid>} — my own roster, for the grid's green
   gridLeagueId:       null,// View by league: the one league on screen (see wvGridHtml)
   gridFaOnly:         false,
-  listLeagueId:       '__all',  // players table: one league id, or '__all' (WV_LIST_ALL)
+  picked:             { dynasty: null, redraft: null, ...(WV_SAVED.picked || {}) },  // players table: ticked league ids, null = all
   listPos:            'ALL',
   listShown:          50,
   q:                  '',    // player search box (wvSearch) — any player, not just the view's list

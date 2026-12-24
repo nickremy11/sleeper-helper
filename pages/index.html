@@ -817,6 +817,21 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 .wv-file-input { color: var(--brown-light); font-family: var(--font-body), serif; font-size: 0.9rem; }
 .wv-note { font-family: var(--font-body), serif; font-size: 0.8rem; font-style: italic; color: var(--brown-light); margin: 0 0 8px; }
 .wv-num { font-family: var(--font-head), serif; color: var(--cream); }
+/* League checklist */
+.wv-pick { position: relative; }
+.wv-pick summary { list-style: none; cursor: pointer; max-width: min(300px, 80vw); padding: 5px 12px; background: var(--card); color: var(--card-text); border: 2px solid var(--edge); border-radius: 6px;
+  font-family: var(--font-body), serif; font-size: 0.85rem; display: flex; gap: 6px; }
+.wv-pick summary::-webkit-details-marker { display: none; }
+.wv-pick summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wv-pick-panel { position: absolute; z-index: 60; top: calc(100% + 4px); left: 0; width: min(340px, calc(100vw - 48px)); padding: 10px; background: var(--card); color: var(--card-text);
+  border: 2px solid var(--edge); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.25); }
+.wv-pick-panel .search-input { width: 100%; box-sizing: border-box; }
+.wv-pick-btns { display: flex; gap: 8px; margin: 8px 0; }
+.wv-pick-list { max-height: 45vh; overflow-y: auto; }
+.wv-pick-list label { display: flex; gap: 8px; align-items: center; padding: 6px 4px; font-family: var(--font-body), serif; font-size: 0.88rem; cursor: pointer; overflow-wrap: anywhere; }
+.wv-pick-list label:hover { background: var(--card-hover); }
+.wv-pick-list [hidden] { display: none; }
+.wv-pick-list input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--c-green); }
 /* Waiver claim panel (app/claims.js) */
 .wc-panel .setup-btn { height: 32px; padding: 0 14px; }
 .wc-panel { scroll-margin-top: 90px; font-family: var(--font-body), serif; color: var(--parchment); font-size: 0.9rem; white-space: normal; }
@@ -1108,11 +1123,11 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 <script src="/matchup-tracker.js?v=20261216"></script>
 <!-- Before core.js on purpose: it defines loadEspnLeagues/loadOneEspnLeague too, and the app's must win. -->
 <script src="/league-matchups.js?v=20261216"></script>
-<script src="/app/core.js?v=20261223c"></script>
+<script src="/app/core.js?v=20261223d"></script>
 <script src="/app/trades.js?v=20261216"></script>
 <script src="/app/mass-offers.js?v=20261222"></script>
 <script src="/app/player-finder.js?v=20261125"></script>
-<script src="/app/waivers.js?v=20261223d"></script>
+<script src="/app/waivers.js?v=20261223e"></script>
 <script src="/app/claims.js?v=20261223d"></script>
 <script src="/app/ir-swap.js?v=20261216d"></script>
 <script src="/app/lineups.js?v=20261222a"></script>
