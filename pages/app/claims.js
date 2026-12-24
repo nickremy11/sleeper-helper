@@ -7,7 +7,7 @@
 const WC = {
   pid: null,
   rows: [],        // one per Sleeper league he is free in — see wcStart
-  others: [],      // {name, url} of the ESPN / MFL / Yahoo leagues he is free in
+  others: [],      // {name, league, site, url} of the ESPN / MFL / Yahoo leagues he is free in
   step: 'edit',    // 'edit' | 'review' | 'sending'
   seq: 0,          // bumped when the panel changes player, so a stale load can't draw
   games: {},       // {week: {at, rows}}
@@ -118,7 +118,7 @@ async function wcStart(pid, lgIds) {
     return owned && !owned.has(pid) && (!lgIds || lgIds.includes(lg.league_id));
   });
   const isSl = lg => !lg.source || lg.source === 'sleeper';
-  Object.assign(WC, { pid, step: 'edit', others: free.filter(lg => !isSl(lg)).map(lg => ({ name: wvLeagueName(lg), url: wvSiteUrl(lg) })),
+  Object.assign(WC, { pid, step: 'edit', others: free.filter(lg => !isSl(lg)).map(lg => ({ name: wvLeagueName(lg), league: lg.name || lg.league_id, site: PLATFORM_NAMES[lg.source] || lg.source, url: wvSiteUrl(lg) })),
     rows: free.filter(isSl).map(lg => ({ lgId: lg.league_id, name: lg.name || lg.league_id, state: 'loading', sel: false, bid: null, picks: [''], sent: '', err: '' })) });
   if (!luCanWrite()) return;
   const rows = WC.rows, queue = [...rows];
@@ -233,10 +233,13 @@ function wcHtml() {
     ${WC.rows.length ? `<p class="wv-note" style="margin:8px 0 0;">To claim him from here, ${S.auth ? 'add your Sleeper token in <a href="https://ffhistorian.com/profile/#connections">your profile</a>' : 'sign in and add your Sleeper token'}.</p>` : ''}`;
   const order = r => wcOpenRow(r) || r.state === 'loading' || r.sent || r.ctx?.mine ? 0 : r.state === 'error' ? 1 : 2;
   const idx = WC.rows.map((r, i) => [r, i]).sort((a, b) => order(a[0]) - order(b[0]));
-  const others = WC.others.length ? `<div class="rs-expand-title" style="margin-top:12px;">${WC.rows.length ? 'Also free' : 'Free'} here: add him on that site</div>${tags(WC.others)}` : '';
+  // Read-only leagues sit in the same list, after the ones that can be claimed from here: a link where the claim would be.
+  const others = WC.others.map(o => `<div class="wc-row"><span></span><span class="wc-lg">${esc(o.league)}<small>${esc(o.site)}</small></span>
+    <span class="wc-msg">${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">Add him on ${esc(o.site)} ↗</a>` : `Add him on ${esc(o.site)}`}</span></div>`);
+  const rows = k => idx.filter(([r]) => (order(r) < 2) === k).map(([r, i]) => wcRowHtml(r, i));
   if (WC.step === 'review') return wcReviewHtml();
-  return (WC.rows.length ? `<div class="rs-expand-title">Claim ${esc(wcAddName())}</div>
-    <div class="wc-list"${WC.step === 'sending' ? ' inert' : ''}>${idx.map(([r, i]) => wcRowHtml(r, i)).join('')}</div><div id="wc-bar">${wcBarHtml()}</div>` : '') + others;
+  return `<div class="rs-expand-title">${WC.rows.length ? 'Claim' : 'Add'} ${esc(wcAddName())}</div>
+    <div class="wc-list"${WC.step === 'sending' ? ' inert' : ''}>${[...rows(true), ...others, ...rows(false)].join('')}</div><div id="wc-bar">${wcBarHtml()}</div>`;
 }
 function wcPanelHtml() { return `<div class="wc-panel" id="wc-panel">${wcHtml()}</div>`; }
 function wcDraw() {
