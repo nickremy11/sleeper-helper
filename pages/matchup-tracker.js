@@ -18,8 +18,8 @@ const LM_POS_NORM = { DE: 'DL', DT: 'DL', NT: 'DL', ILB: 'LB', OLB: 'LB', MLB: '
 const lmFits = (l, elig) => (l.poss || [l.pos]).some(x => elig.includes(x));
 const lmPos = p => { const u = String(p || '').toUpperCase(); return LM_POS_NORM[u] || u; };
 
-// Toss-up = the middle 20% of win probability.
-const LM_TOSS_BAND = 0.10;
+// Toss-up = 35% to 65% to win, by the whole percent shown on the row.
+const LM_TOSS_BAND = 15;
 // A lock takes BOTH: the margin is 2+ stdevs of the whole matchup, and no single
 // player's 3-stdev game erases it — "multiple stdevs from multiple players". The
 // second test is what stops one remaining player, 2 stdevs short, reading as a lock.
@@ -133,7 +133,7 @@ function lmProjectSide({ lines, now, bestBall, rosterPositions }) {
 
 function lmTier(mu, sd, maxSd, p) {
   if (sd <= 0) return mu > 0 ? 'lock' : mu < 0 ? 'dead' : 'toss';
-  if (Math.abs(p - 0.5) <= LM_TOSS_BAND) return 'toss';
+  if (Math.abs(Math.round(p * 100) - 50) <= LM_TOSS_BAND) return 'toss';
   const safe = Math.abs(mu) >= LM_LOCK_Z * sd && Math.abs(mu) >= LM_LOCK_SOLO * maxSd;
   if (mu > 0) return safe ? 'lock' : 'good';
   return safe ? 'dead' : 'bad';

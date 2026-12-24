@@ -53,7 +53,7 @@
   --on-accent:    #1f3d22;   /* text on bright gold */
   --sel-bg:       #1f3d22;   /* a selected pill */
   --sel-fg:       #f0b93a;
-  --c-green: #2e7d32; --c-red: #b3261e; --c-amber: #8a5a00; --c-teal: #0e6f8c;
+  --c-green: #2e7d32; --c-red: #b3261e; --c-amber: #8a5a00; --c-yellow: #8c6a00; --c-yellow-fill: #f0c020; --c-teal: #0e6f8c;
   --c-orange: #b8461f; --c-purple: #7b3fa0; --c-grey: #5b6259; --c-blue: #1f5f9a;
 }
 /* ── DARK MODE ──
@@ -87,7 +87,7 @@
   --ink-bg:       #234a28;
   --sel-bg:       #f0b93a;
   --sel-fg:       #1f3d22;
-  --c-green: #74c878; --c-red: #ff8273; --c-amber: #e9b44c; --c-teal: #5cc6e0;
+  --c-green: #74c878; --c-red: #ff8273; --c-amber: #e9b44c; --c-yellow: #ffd84a; --c-yellow-fill: #ffd84a; --c-teal: #5cc6e0;
   --c-orange: #f2936a; --c-purple: #c594e6; --c-grey: #a7b0a4; --c-blue: #74b4ea;
 }
 *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }

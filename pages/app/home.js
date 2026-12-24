@@ -220,7 +220,7 @@ async function dashFavs() {
 }
 
 const DASH_SB_TTL = 2 * 60 * 1000;
-const DASH_TIER_BADGE = { lock: 'ok', good: 'ok', toss: 'warn', bad: 'bad', dead: 'bad' };
+const DASH_TIER_BADGE = { lock: 'ok', good: 'ok', toss: 'toss', bad: 'bad', dead: 'bad' };
 
 // A compact read of the Scoreboard: the projected record across the leagues I'm
 // contending in (a matchup counts as a win when my projection is ahead), then each

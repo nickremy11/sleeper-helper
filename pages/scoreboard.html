@@ -8,7 +8,7 @@
 <link rel="apple-touch-icon" href="https://ffhistorian.com/apple-touch-icon.png" />
 <title>Scoreboard — FF Historian</title>
 <link href="https://fonts.googleapis.com/css2?family=Graduate&family=Bitter:ital,wght@0,400;0,600;0,700;1,400&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/shared-styles.css?v=20261122" />
+<link rel="stylesheet" href="/shared-styles.css?v=20261223" />
 <script>try{if(/(?:^|; )sh_theme=dark/.test(document.cookie)||localStorage.getItem("sh_theme")==="dark")document.documentElement.setAttribute("data-theme","dark")}catch(e){}</script>
 <style>
 
@@ -115,7 +115,7 @@
 .lm-strip-cell b { display: block; font-family: var(--font-head), serif; font-size: 1.15rem; color: var(--cream); line-height: 1.1; }
 .lm-strip-cell span { font-family: var(--font-display), serif; font-size: 0.61rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--brown-light); }
 .lm-tier { border-left: 3px solid var(--lm-c); padding-left: 12px; margin-bottom: 16px; }
-.lm-t-lock { --lm-c: var(--c-green); } .lm-t-good { --lm-c: var(--c-green); } .lm-t-toss { --lm-c: var(--gold); } .lm-t-bad { --lm-c: var(--c-orange); } .lm-t-dead { --lm-c: var(--c-red); }
+.lm-t-lock { --lm-c: var(--c-green); } .lm-t-good { --lm-c: var(--c-green); } .lm-t-toss { --lm-c: var(--c-yellow-fill, var(--c-amber)); } .lm-t-bad { --lm-c: var(--c-orange); } .lm-t-dead { --lm-c: var(--c-red); }
 .lm-tier-head { font-family: var(--font-display), serif; font-size: 0.65rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--lm-c); margin-bottom: 2px; }
 .lm-tier-head span { font-family: var(--font-body), serif; font-size: 0.85rem; letter-spacing: 0; color: var(--brown-light); margin-left: 4px; }
 .lm-row { padding: 8px 4px 9px; }
@@ -123,11 +123,11 @@
 .lm-favs { --lm-c: var(--gold); }
 .lm-favs .lm-pct { color: var(--lm-c); }
 .lm-row.lm-t-lock .lm-pct, .lm-row.lm-t-good .lm-pct { color: var(--c-green); }
-.lm-row.lm-t-toss .lm-pct { color: var(--gold); }
+.lm-tier.lm-t-toss .lm-tier-head, .lm-tier.lm-t-toss .lm-pct, .lm-row.lm-t-toss .lm-pct { color: var(--c-yellow, var(--c-amber)); }
 .lm-row.lm-t-bad .lm-pct { color: var(--c-orange); }
 .lm-row.lm-t-dead .lm-pct { color: var(--c-red); }
 .lm-favs .lm-row.lm-t-lock .mnm-bar > span, .lm-favs .lm-row.lm-t-good .mnm-bar > span { background: var(--c-green); }
-.lm-favs .lm-row.lm-t-toss .mnm-bar > span { background: var(--gold); }
+.lm-favs .lm-row.lm-t-toss .mnm-bar > span { background: var(--c-yellow-fill, var(--c-amber)); }
 .lm-favs .lm-row.lm-t-bad .mnm-bar > span { background: var(--c-orange); }
 .lm-favs .lm-row.lm-t-dead .mnm-bar > span { background: var(--c-red); }
 .lm-star { background: none; border: none; padding: 0 2px; margin-right: -4px; cursor: pointer; font-size: 1rem; line-height: 1; color: var(--brown-light); align-self: center; }
@@ -302,7 +302,7 @@
 <script src="/shared-core.js?v=20261209"></script>
 <script src="/shared-utils.js?v=20261222"></script>
 <script src="/miracle.js?v=20261117"></script>
-<script src="/matchup-tracker.js?v=20261223"></script>
+<script src="/matchup-tracker.js?v=20261223a"></script>
 <script src="/league-matchups.js?v=20261223"></script>
 <script>
 // Scoreboard — every head-to-head matchup this week, live: score now, projection

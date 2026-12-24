@@ -196,3 +196,9 @@ test('ESPN: 3rd place is told apart from 5th in the consolation ladder', () => {
   assert.strictEqual(k(sched, last, st), 'out');
   assert.strictEqual(k(sched, g(16, 7, 8, 'HOME', 'LOSERS_CONSOLATION_LADDER'), st), 'out');
 });
+
+test('toss-up runs from 35% to 65%, by the percent shown', () => {
+  const { lmTier } = require('../pages/matchup-tracker.js');
+  const t = p => lmTier(p > 0.5 ? 5 : -5, 28, 10, p);
+  assert.deepStrictEqual([0.34, 0.35, 0.5, 0.65, 0.654, 0.66].map(t), ['bad', 'toss', 'toss', 'toss', 'toss', 'good']);
+});
