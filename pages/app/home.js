@@ -254,6 +254,7 @@ async function dashScoreboard(regular) {
     const rows = [];
     for (const r of results) {
       if (r.league.settings?.type === 3) continue;   // guillotine: no opponent to be ahead of
+      if (r.out) continue;   // playoffs: only title-chase and 3rd place games count
       if (!r.oppMatchup || r.myMatchup.matchup_id === null) continue;
       const my = lmSide(r.myMatchup, r, fracs), opp = lmSide(r.oppMatchup, r, fracs);
       if (!my.proj && !opp.proj && !my.now && !opp.now) continue;   // lineups not set yet

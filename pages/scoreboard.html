@@ -302,8 +302,8 @@
 <script src="/shared-core.js?v=20261209"></script>
 <script src="/shared-utils.js?v=20261222"></script>
 <script src="/miracle.js?v=20261117"></script>
-<script src="/matchup-tracker.js?v=20261216"></script>
-<script src="/league-matchups.js?v=20261216"></script>
+<script src="/matchup-tracker.js?v=20261223"></script>
+<script src="/league-matchups.js?v=20261223"></script>
 <script>
 // Scoreboard — every head-to-head matchup this week, live: score now, projection
 // for what's left, win %, tiered Mortal Lock → Lost Cause. Split out of Root For Me,
@@ -680,10 +680,12 @@ function lmStampDeltas() {
 function lmBuild() {
   const fracs = lmGameFrac();
   const rows = [];
-  let noOpp = 0;
+  let noOpp = 0, out = 0, unread = 0;
   for (const r of LM.results) {
     const lg = r.league;
     if (lg.settings?.type === 3) continue;   // guillotine: no opponent to be ahead of
+    if (r.out) { out++; continue; }   // playoffs: only title-chase and 3rd place games
+    if (r.poUnread) unread++;
     // A null matchup_id is a team with no game this week (points-only, playoff bye).
     if (!r.oppMatchup || r.myMatchup.matchup_id === null) { noOpp++; continue; }
     const my = lmSide(r.myMatchup, r, fracs);
@@ -704,6 +706,8 @@ function lmBuild() {
   }
   LM.rows = rows;
   LM.noOpp = noOpp;
+  LM.out = out;
+  LM.poUnread = unread;
   LM.roots = lmRootScores(LM.results, S.prefs);
   lmStampDeltas();
   LM.builtAt = Date.now();
@@ -940,7 +944,7 @@ function lmDraw() {
     </div>`;
 
   const skips = [...LM.skips, ...S.espnSkips];
-  const notes = `<div class="mnm-note">${LM.favErr ? `<b class="mnm-bad">${esc(LM.favErr)}</b> ` : ''}${skips.length ? `Couldn't read: ${skips.map(x => `${esc(x.name)} (${esc(x.reason)})`).join(', ')}. ` : ''}${LM.noOpp ? `${LM.noOpp} league${LM.noOpp !== 1 ? 's have' : ' has'} no head-to-head game this week. ` : ''}Win % is the score now plus projections for what's left of each game. Click a matchup for both lineups; ☆ pins a league to the top. Scores update on Refresh (every 2 minutes with Auto on while a game is live); game clocks can lag up to 5 minutes.</div>
+  const notes = `<div class="mnm-note">${LM.favErr ? `<b class="mnm-bad">${esc(LM.favErr)}</b> ` : ''}${skips.length ? `Couldn't read: ${skips.map(x => `${esc(x.name)} (${esc(x.reason)})`).join(', ')}. ` : ''}${LM.out ? `${LM.out} consolation game${LM.out !== 1 ? 's' : ''} left out (only title-chase and 3rd place games count in the playoffs). ` : ''}${LM.poUnread ? `Couldn't read ${LM.poUnread} playoff bracket${LM.poUnread !== 1 ? 's' : ''}, so ${LM.poUnread !== 1 ? 'those games are' : 'that game is'} shown either way. ` : ''}${LM.noOpp ? `${LM.noOpp} league${LM.noOpp !== 1 ? 's have' : ' has'} no head-to-head game this week. ` : ''}Win % is the score now plus projections for what's left of each game. Click a matchup for both lineups; ☆ pins a league to the top. Scores update on Refresh (every 2 minutes with Auto on while a game is live); game clocks can lag up to 5 minutes.</div>
     <div class="mnm-note lm-key"><b>Reading a lineup.</b> <b>Bold</b> name = playing now, <i>italic</i> = still to play, plain = done for the week (game over or no game). <span class="lm-live-n">Live</span> / to go = starters on the field now / yet to kick off. Green +x.x = scored since the last refresh. Proj = now + projection for what's left of his game. Status tags (outlined): ${lmInjTag('Questionable')} questionable, ${lmInjTag('Doubtful')} doubtful, ${lmInjTag('Out')} / ${lmInjTag('IR')} out — an Out player isn't counted in projections or the live / to go numbers. The filled number is his <a href="/rootforme">Root For Me</a> score across your contending leagues (100 = root hard for him, 0 = hard against).${LM.oppMode === 'optimal' ? ' Opponent: Optimal shows each opponent in the best lineup he could still set by projections (↑ = a player he isn\'t starting now); players whose game has started stay put.' : ''}</div>`;
 
   if (!S.mnmProj || !S.nflGames.length) {

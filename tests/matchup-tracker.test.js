@@ -98,3 +98,101 @@ test('optimal fill never swaps in a bench player projected for nothing', () => {
   const got = lmFillOptimal([{ elig: ['DL'], cur: null }, { elig: ['WR'], cur: L('w1', 'WR', 0) }], [L('bye', 'DL', 0), L('w2', 'WR', 0)]);
   assert.deepStrictEqual(got.map(l => l && l.pid), [null, 'w1']);
 });
+
+// ── Playoffs: only title-chase and 3rd place games count ──
+const lmPage = (fetch) => {
+  const ctx = require('node:vm').createContext({ API: '', S: { userId: 'me', rid: { L: 1 }, leagues: [] },
+    localStorage: { setItem() {}, getItem: () => null }, fetch });
+  require('node:vm').runInContext(
+    require('node:fs').readFileSync(require('node:path').join(__dirname, '../pages/league-matchups.js'), 'utf8'), ctx);
+  return ctx;
+};
+// 6 teams, 1 and 2 on byes, all played: 1 beat 4, 3 beat 2 in the semis.
+const SIX = [
+  { r: 1, m: 1, t1: 4, t2: 5, w: 4, l: 5 }, { r: 1, m: 2, t1: 3, t2: 6, w: 3, l: 6 },
+  { r: 2, m: 3, t1: 1, t2: 4, w: 1, l: 4 }, { r: 2, m: 4, t1: 2, t2: 3, w: 3, l: 2 }, { r: 2, m: 5, t1: 5, t2: 6, p: 5, w: 5, l: 6 },
+  { r: 3, m: 6, t1: 1, t2: 3, p: 1, w: null, l: null }, { r: 3, m: 7, t1: 4, t2: 2, p: 3, w: null, l: null },
+];
+
+test('lmPlayoffGame: title, 3rd place, 5th place, missed the playoffs', () => {
+  const { lmPlayoffGame: k } = lmPage();
+  assert.strictEqual(k(SIX, 4, 5), 'title');   // looking back at a week I've since been knocked out
+  assert.strictEqual(k(SIX, 5, 4), 'title');
+  assert.strictEqual(k(SIX, 2, 3), 'title');
+  assert.strictEqual(k(SIX, 1, 3), 'title');
+  assert.strictEqual(k(SIX, 4, 2), 'third');
+  assert.strictEqual(k(SIX, 5, 6), 'out');
+  assert.strictEqual(k(SIX, 7, 8), 'out');
+  assert.strictEqual(k([], 1, 2), null);
+  assert.strictEqual(k(null, 1, 2), null);
+});
+
+test('lmPlayoffGame: untagged consolation semis and the 7th place game are out', () => {
+  const { lmPlayoffGame: k } = lmPage();
+  const eight = [
+    { r: 1, t1: 1, t2: 8, w: 1, l: 8 }, { r: 1, t1: 4, t2: 5, w: 4, l: 5 }, { r: 1, t1: 2, t2: 7, w: 2, l: 7 }, { r: 1, t1: 3, t2: 6, w: 3, l: 6 },
+    { r: 2, t1: 1, t2: 4, w: 1, l: 4 }, { r: 2, t1: 2, t2: 3, w: 2, l: 3 },
+    { r: 2, t1: 8, t2: 5, w: 5, l: 8 }, { r: 2, t1: 7, t2: 6, w: 6, l: 7 },
+    { r: 3, p: 1, t1: 1, t2: 2 }, { r: 3, p: 3, t1: 4, t2: 3 }, { r: 3, p: 5, t1: 5, t2: 6 }, { r: 3, p: 7, t1: 8, t2: 7 },
+  ];
+  assert.strictEqual(k(eight, 8, 5), 'out');
+  assert.strictEqual(k(eight, 1, 4), 'title');
+  assert.strictEqual(k(eight, 4, 3), 'third');
+  assert.strictEqual(k(eight, 5, 6), 'out');
+  assert.strictEqual(k(eight, 8, 7), 'out');
+});
+
+test('lmPlayoffGame: links into the final beat a hand-edited Round 1 result', () => {
+  const { lmPlayoffGame: k } = lmPage();
+  // Real shape (2 Way Insanity, 2026): the commissioner swapped 1 back in for 14.
+  const b = [
+    { m: 1, r: 1, t1: 1, t2: 14, w: 14, l: 1 }, { m: 2, r: 1, t1: 11, t2: 8, w: 8, l: 11 },
+    { m: 3, r: 1, t1: 3, t2: 7, w: 7, l: 3 }, { m: 4, r: 1, t1: 4, t2: 12, w: 12, l: 4 },
+    { m: 5, r: 2, t1: 1, t2: 12 }, { m: 6, r: 2, t1: 4, t2: 8 }, { m: 7, r: 2, t1: 14, t2: 11 }, { m: 8, r: 2, t1: 7, t2: 3 },
+    { m: 9, r: 3, p: 1, t1: null, t2: null, t1_from: { w: 5 }, t2_from: { w: 6 } },
+    { m: 10, r: 3, p: 3, t1: null, t2: null, t1_from: { l: 5 }, t2_from: { l: 6 } },
+    { m: 11, r: 3, p: 5, t1: null, t2: null, t1_from: { w: 7 }, t2_from: { w: 8 } },
+  ];
+  assert.strictEqual(k(b, 1, 12), 'title');
+  assert.strictEqual(k(b, 14, 11), 'out');
+  assert.strictEqual(k(b, 1, 14), 'title');
+  // 3 and 7 met in Round 1 and again in the consolation semi: the week tells them apart.
+  assert.strictEqual(k(b, 3, 7, { round: 1 }), 'title');
+  assert.strictEqual(k(b, 3, 7, { round: 2 }), 'out');
+});
+
+test('a consolation game is read as out, a failed bracket keeps the game', async () => {
+  const read = async (me, opp, bracket, settings = { playoff_week_start: 15 }, week = 16) => {
+    const ctx = lmPage(async url => url.endsWith('winners_bracket')
+      ? { ok: !!bracket, json: async () => bracket }
+      : { ok: true, json: async () => [{ roster_id: me, matchup_id: 3 }, { roster_id: opp, matchup_id: 3 }] });
+    ctx.S.rid.L = me;
+    return ctx.fetchLeagueMatchup({ league_id: 'L', settings }, week);
+  };
+  assert.strictEqual((await read(5, 6, SIX)).out, true);
+  assert.strictEqual((await read(1, 4, SIX)).out, false);
+  const bad = await read(5, 6, null);
+  assert.deepStrictEqual([bad.out, bad.poUnread], [false, true]);
+  const regular = await read(5, 6, SIX, { playoff_week_start: 15 }, 14);
+  assert.deepStrictEqual([regular.out, regular.poUnread], [false, false]);
+  const prefs = { L: { value: 10, contender: true } };
+  const r = { ...row('L', ['1'], ['2']), out: true };
+  assert.deepStrictEqual(lmRootScores([r], prefs), {});
+});
+
+test('ESPN: 3rd place is told apart from 5th in the consolation ladder', () => {
+  const { lmEspnPlayoffGame: k } = lmPage();
+  const g = (matchupPeriodId, h, a, winner, playoffTierType = 'WINNERS_BRACKET') =>
+    ({ matchupPeriodId, home: { teamId: h }, ...(a ? { away: { teamId: a } } : {}), winner, playoffTierType });
+  const LADDER = 'WINNERS_CONSOLATION_LADDER';
+  const fifth = g(16, 5, 6, 'HOME', LADDER), third = g(17, 4, 2, 'UNDECIDED', LADDER), last = g(17, 5, 6, 'UNDECIDED', LADDER);
+  const sched = [g(3, 1, 2, 'HOME', 'NONE'), g(15, 1), g(15, 4, 5, 'HOME'), g(15, 3, 6, 'HOME'), g(15, 2),
+    g(16, 1, 4, 'HOME'), g(16, 2, 3, 'AWAY'), fifth, g(17, 1, 3, 'UNDECIDED'), third, last];
+  const st = { scheduleSettings: { matchupPeriodCount: 14, playoffTeamCount: 6 } };
+  assert.strictEqual(k(sched, sched[0], st), null);
+  assert.strictEqual(k(sched, sched[5], st), 'title');
+  assert.strictEqual(k(sched, fifth, st), 'out');
+  assert.strictEqual(k(sched, third, st), 'third');
+  assert.strictEqual(k(sched, last, st), 'out');
+  assert.strictEqual(k(sched, g(16, 7, 8, 'HOME', 'LOSERS_CONSOLATION_LADDER'), st), 'out');
+});

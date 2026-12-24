@@ -6,12 +6,81 @@
 // an ESPN side carries `line` (every starter, resolved or not) besides `starters`.
 // `bye: true` = a playoff week I have no game in (first-round bye, or out with no
 // consolation game): nothing rides on that lineup, so root scores skip it.
+// `out: true` = a playoff game that isn't for the title or 3rd place (consolation,
+// 5th place, loser's bracket). Every page here leaves those out.
+// `poUnread: true` = the bracket couldn't be read, so the game was counted as usual.
 
 // Sleeper's shapes (MFL and Yahoo included): no matchup_id once the playoffs start.
 // Points-only and guillotine leagues have playoff_week_start 0, so they never count.
 function lmPlayoffBye(league, matchup, week) {
   const start = +league?.settings?.playoff_week_start || 0;
   return start > 0 && +week >= start && matchup?.matchup_id == null;
+}
+
+// Which playoff game is me v opp? → 'title' | 'third' | 'out' | null (can't tell).
+// `bracket` is Sleeper's winners_bracket shape. The links into the final decide it
+// (`t1_from: {w: 5}` = the winner of game 5): with 7 or 8 playoff teams the consolation
+// semis sit in there untagged, and a commissioner can rewrite a round by hand, putting a
+// Round 1 loser back on the title path. Where there are no links (a re-seeded round,
+// ESPN, Yahoo) it goes by who has already lost; 3rd place = the two teams whose first
+// loss was a semi-final. `rounds` = the final's round, if the bracket may not list it yet;
+// `round` = this week's, which picks the game when the same two teams met twice.
+function lmPlayoffGame(bracket, me, opp, { rounds, round = Infinity } = {}) {
+  const rows = (bracket || []).filter(Boolean);
+  const has = (m, id) => m.t1 === id || m.t2 === id;
+  if (new Set(rows.flatMap(m => [m.t1, m.t2]).filter(x => x != null)).size < 2) return null;
+  const met = rows.filter(m => has(m, me) && has(m, opp)).sort((a, b) => a.r - b.r);
+  const game = met.filter(m => m.r <= round).pop() || met[0];
+  const last = rows.find(m => m.p === 1);
+  if (game) {
+    if (game === last || (game.r === 1 && !(game.p > 1))) return 'title';
+    if (game.p > 3) return 'out';
+    if (game.p === 3 && (game.t1_from || game.t2_from)) return 'third';
+    const path = new Set(last ? [last] : []);
+    for (const m of path) for (const from of [m.t1_from, m.t2_from]) {
+      const feeder = from?.w != null && rows.find(x => x.m === from.w);
+      if (feeder) path.add(feeder);
+    }
+    if (path.has(game)) return 'title';
+    if ([...path].some(m => m !== last && m.r === game.r)) return 'out';   // its round is linked, and this isn't in it
+  }
+  if (!rows.some(m => has(m, me))) return 'out';
+  const firstLoss = id => Math.min(...rows.filter(m => m.l === id).map(m => m.r));   // Infinity = never lost
+  const mine = firstLoss(me);
+  // A game the bracket doesn't list comes after every one it does.
+  if (mine >= (game?.r ?? Infinity)) return 'title';
+  const final = rounds || last?.r || Math.max(...rows.map(m => m.r));
+  return mine === final - 1 && firstLoss(opp) === mine ? 'third' : 'out';
+}
+
+// ESPN: the schedule names each game's tier, but 3rd place shares one with 5th.
+function lmEspnPlayoffGame(schedule, game, settings) {
+  const tier = game.playoffTierType;
+  if (!tier || tier === 'NONE' || !game.home || !game.away) return null;
+  if (tier === 'WINNERS_BRACKET') return 'title';
+  const ss = settings?.scheduleSettings || {};
+  if (!ss.matchupPeriodCount || !ss.playoffTeamCount) return 'out';
+  const rows = (schedule || []).filter(g => g.playoffTierType === 'WINNERS_BRACKET' && g.home).map(g => ({
+    r: g.matchupPeriodId - ss.matchupPeriodCount, t1: g.home.teamId, t2: g.away?.teamId ?? null,
+    l: !g.away ? null : g.winner === 'HOME' ? g.away.teamId : g.winner === 'AWAY' ? g.home.teamId : null,
+  }));
+  const kind = lmPlayoffGame(rows, game.home.teamId, game.away.teamId, { rounds: Math.ceil(Math.log2(ss.playoffTeamCount)) });
+  return kind === 'third' ? 'third' : 'out';
+}
+
+// One league's winners bracket, kept 10 minutes: it only moves when a week ends, and
+// a Refresh re-reads every league. A failed read is null and never kept.
+const LM_BRACKETS = {};
+async function lmBracket(lgId) {
+  const hit = LM_BRACKETS[lgId];
+  if (hit && Date.now() - hit.at < 600000) return hit.data;
+  try {
+    const r = await fetch(`${API}/sleeper/league/${lgId}/winners_bracket`);
+    const data = r.ok ? await r.json() : null;
+    if (!Array.isArray(data)) return null;
+    LM_BRACKETS[lgId] = { at: Date.now(), data };
+    return data;
+  } catch { return null; }
 }
 
 async function loadEspnLeagues() {
@@ -97,7 +166,14 @@ async function fetchLeagueMatchup(league, week = S.week, fresh = false) {
     m.matchup_id === myMatchup.matchup_id && m.roster_id !== rid
   );
 
-  return { league, bye: lmPlayoffBye(league, myMatchup, week), myMatchup, oppMatchup: oppMatchup || null, scoring: league.scoring_settings || {}, allMatchups: matchups || [] };
+  const poStart = +league.settings?.playoff_week_start || 0;
+  const inPlayoffs = poStart > 0 && +week >= poStart && !!oppMatchup && league.settings?.type !== 3;
+  // playoff_round_type 2 = every round is two weeks long.
+  const poWeek = +week - poStart + 1;
+  const round = league.settings?.playoff_round_type === 2 ? Math.ceil(poWeek / 2) : poWeek;
+  const game = inPlayoffs ? lmPlayoffGame(await lmBracket(lgId), rid, oppMatchup.roster_id, { round }) : null;
+
+  return { league, bye: lmPlayoffBye(league, myMatchup, week), out: game === 'out', poUnread: inPlayoffs && !game, myMatchup, oppMatchup: oppMatchup || null, scoring: league.scoring_settings || {}, allMatchups: matchups || [] };
 }
 
 async function fetchEspnLeagueMatchup(league, week = S.week) {
@@ -169,6 +245,7 @@ async function fetchEspnLeagueMatchup(league, week = S.week) {
       league,
       // ESPN lists a playoff bye as a game with only one team in it.
       bye: !oppTeam && !!matchup.playoffTierType && matchup.playoffTierType !== 'NONE',
+      out: lmEspnPlayoffGame(d.schedule, matchup, d.settings) === 'out',
       myMatchup:  { starters: my.starters,  players: my.starters,  players_points: my.players_points, points: my.total, line: my.line, bench: my.bench },
       oppMatchup: oppTeam ? { starters: opp.starters, players: opp.starters, players_points: opp.players_points, points: opp.total, line: opp.line, bench: opp.bench } : null,
       oppName: oppTeam ? shEspnLabel(d, oppTeam) || null : null,
