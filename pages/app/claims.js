@@ -67,7 +67,9 @@ async function wcLoadLeague(lgId, pid, live) {
 
   const dynasty = league.settings?.type === 2;
   const ss = league.scoring_settings || null;
-  const fc = Object.keys(WV.fcMap || {}).length ? WV.fcMap : RS.fcMap;
+  // This league's own QB and PPR settings, else the shared superflex values.
+  const own = dynasty ? await wvLoadFcKey(scoutFcKey(league)) : {};
+  const fc = Object.keys(own).length ? own : Object.keys(WV.fcMap || {}).length ? WV.fcMap : RS.fcMap;
   const info = id => {
     const x = S.players[id] || {};
     const ppg = playerSeasonPpg(id, ss);

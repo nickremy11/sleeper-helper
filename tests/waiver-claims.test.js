@@ -142,7 +142,7 @@ function panel({ pending = [], rosters, days = '1111111', inj = {}, set = {}, fa
     S: { userId: 'me', players: Object.fromEntries([...Object.entries(people), ['50', ['New Guy', 'WR']]].map(([id, p]) => [id, { full_name: p[0], position: p[1], team: 'BUF', injury_status: inj[id] ?? (id === '7' ? 'IR' : null) }])), nflState: { season: '2026', leg: 15 } },
     WV: { fcMap: Object.fromEntries(Object.entries(people).map(([id, p]) => [id, p[2]])), rosteredByLeague: { 77: new Set() }, myByLeague: { 77: new Set() } }, RS: { leagueRosters: {} }, _seasonStats: { 1: {} },
     api: async p => p.endsWith('/rosters') ? state.rosters : lg, luNormPos: p => p, sleeperName: p => p?.full_name, playerSeasonPpg: () => 5, luCanWrite: () => true, esc: String,
-    wvLeagues: () => [{ league_id: '77', name: 'L' }],
+    wvLeagues: () => [{ league_id: '77', name: 'L' }], scoutFcKey: () => 'k', wvLoadFcKey: async () => ({}),
     // Every game a day away, so nothing is locked whenever this runs.
     fetch: async () => ({ ok: true, json: async () => games.map(g => ({ ...g, kickoff: new Date(Date.now() + 864e5).toISOString() })) }),
     sleeperGql: async ({ op, variables, query }) => {

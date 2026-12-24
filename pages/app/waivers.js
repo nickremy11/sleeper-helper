@@ -38,7 +38,7 @@ function wvHint() {
   const dyn = WV.mode === 'dynasty';
   return {
     league:   'Your rankings over one league: your players in green, free agents in yellow',
-    fc:       dyn ? 'Free agents with a FantasyCalc dynasty value of 100 or more (TE ×2)' : 'Free agents by FantasyCalc redraft value (1QB, PPR). FantasyCalc doesn’t price K or D/ST',
+    fc:       dyn ? 'Free agents with a FantasyCalc dynasty value of 100 or more (TE ×2)' : 'Free agents by FantasyCalc redraft value. FantasyCalc doesn’t price K or D/ST',
     trending: 'Free agents by how many Sleeper leagues added them lately',
     ranks:    'Free agents in the order of your rankings',
   }[wvView()] + (dyn ? '' : ' · guillotine leagues excluded');
@@ -253,10 +253,10 @@ function wvProj(pid, ss) {
 }
 
 // What every table shows about a player. lgId narrows it to one league.
-function wvPlayerRow(pid, { lgId = null, ss = PPG_PPR_SCORING, pos, name, team } = {}) {
+function wvPlayerRow(pid, { lgId = null, ss = PPG_PPR_SCORING, fc = WV.fcMap, pos, name, team } = {}) {
   const p = S.players[pid] || {};
   pos = pos || crNormPos(p.position) || luNormPos(p.position) || p.position || '';
-  const raw = WV.fcMap[pid] ?? null, twice = WV.mode === 'dynasty' && pos === 'TE' && raw != null;
+  const raw = fc[pid] ?? null, twice = WV.mode === 'dynasty' && pos === 'TE' && raw != null;
   const av = lgId ? null : wvAvailability(pid), owned = lgId ? WV.rosteredByLeague[lgId] : null;
   return {
     pid, pos, name: p.full_name || sleeperName(p) || name || pid, team: p.team || team || 'FA',
@@ -291,8 +291,8 @@ function wvListRows(opts) {
     return { rows, note: 'Adds count every Sleeper league, not just yours.' };
   }
   const floor = WV.mode === 'dynasty' ? 100 : 1;
-  const rows = Object.keys(WV.fcMap).filter(pid => S.players[pid] && crNormPos(S.players[pid].position)).map(pid => wvPlayerRow(pid, opts)).filter(r => r.fcVal >= floor);
-  return Object.keys(WV.fcMap).length ? { rows } : { html: `<div class="err-state">FantasyCalc values didn’t load. Refresh to try again.</div>` };
+  const rows = Object.keys(opts.fc).filter(pid => S.players[pid] && crNormPos(S.players[pid].position)).map(pid => wvPlayerRow(pid, opts)).filter(r => r.fcVal >= floor);
+  return Object.keys(opts.fc).length ? { rows } : { html: `<div class="err-state">FantasyCalc values didn’t load. Refresh to try again.</div>` };
 }
 
 function wvListHtml() {
@@ -304,10 +304,6 @@ function wvListHtml() {
   const lgSs = lgId ? wvLeagueScoring(lgId) : null, ss = lgSs || PPG_PPR_SCORING;
   const ssLabel = lgSs ? 'this league’s scoring' : 'Sleeper default PPR';
 
-  const got = wvListRows({ lgId, ss });
-  if (got.html) return got.html;
-  const rows = got.rows.filter(r => r.availCount > 0 && (WV.listPos === 'ALL' || r.pos === WV.listPos));
-
   const controls = `<div class="wv-mode-bar" style="margin-bottom:12px;">
       <select aria-label="Leagues to check" onchange="wvSetListLeague(this.value)" style="max-width:300px;">
         <option value="${WV_LIST_ALL}"${all ? ' selected' : ''}>All ${WV.mode} leagues (${leagues.length})</option>
@@ -316,9 +312,14 @@ function wvListHtml() {
       ${WV_LIST_POS.map(k => `<button class="pos-pill${WV.listPos === k ? ' active' : ''}" aria-pressed="${WV.listPos === k}" onclick="wvSetListPos('${k}')">${k === 'ALL' ? 'All' : k === 'DEF' ? 'D/ST' : k}</button>`).join('')}
       ${lg ? wvElsewhereHtml(lg) : ''}
     </div>`;
+  const fc = wvFcFor(lgId);
+  if (!fc) return controls + loading('Loading this league’s FantasyCalc values');
+  const got = wvListRows({ lgId, ss, fc: fc.map });
+  if (got.html) return controls + got.html;
+  const rows = got.rows.filter(r => r.availCount > 0 && (WV.listPos === 'ALL' || r.pos === WV.listPos));
   const failed = lgId && !WV.rosteredByLeague[lgId];
   const note = failed ? '<p class="wv-note">Rosters didn’t load for this league.</p>'
-    : `<p class="wv-note">${rows.length} player${rows.length === 1 ? '' : 's'} free${all ? ' in at least one league' : ' in this league'}. ${got.note ? got.note + ' ' : ''}PPG and projection use ${ssLabel}.</p>`;
+    : `<p class="wv-note">${rows.length} player${rows.length === 1 ? '' : 's'} free${all ? ' in at least one league' : ' in this league'}. ${got.note ? got.note + ' ' : ''}PPG and projection use ${ssLabel}. FC values are for ${wvFcLabel(fc.key)}${!lgId ? '; pick one league to use its settings' : fc.key !== wvFcKey(lgId) ? ' (this league’s own didn’t load)' : ', as in this league'}.</p>`;
   if (!rows.length) return controls + note;
 
   const weekly = view === 'ranks' && wvRanks().src === 'weekly';
@@ -470,11 +471,12 @@ async function wvPickMyRanks(id) {
   R.loading = true; wvRedrawSource();
   try {
     await loadPlayers();
-    const raw = await mrbFetchRanksFor(id, WV.mrSources);
+    // Redraft tiers are ordered by redraft value, dynasty tiers by dynasty value.
+    const [raw, fcMap] = await Promise.all([mrbFetchRanksFor(id, WV.mrSources), wvLoadFcKey(WV_FC_DEFAULT[mode])]);
     if (R.setId !== id) return;   // picked another set meanwhile
     // The one ordering rule for a My Ranks set (tier → FantasyCalc → name),
     // shared with the badges, so a set reads the same everywhere.
-    const ranked = mrbRankRows(raw, { players: S.players, byName: S._playersByName, fcMap: RS.fcMap || WV.fcMap });
+    const ranked = mrbRankRows(raw, { players: S.players, byName: S._playersByName, fcMap });
     R.rows = ranked.map(r => ({
       name: r.name, pos: r.pos || '', rank: r.overall, posRank: r.posRank,
       tier: r.tier || null, team: r.team || '', pid: r.pid ? String(r.pid) : null, ppg: null, bye: '',
@@ -545,26 +547,58 @@ function wvLeagues() {
     rsLeagueCategory(lg.league_id) === WV.mode && !lsIsGuillotine(lg.league_id));
 }
 
-// FantasyCalc values for one mode: the dynasty map every tab shares, or redraft
-// values at 1QB / PPR (Scout's fetch and cache). {} when it didn't load.
-async function wvLoadFc(mode) {
-  try {
-    if (mode === 'redraft') {
-      const key = 'false|1|1', map = await scoutLoadFc(key);
-      if (!Object.keys(map).length) delete SC.fcCache[key];   // an empty answer isn't one: ask again next time
-      return map;
-    }
-    if (!Object.keys(RS.fcMap).length) {
-      const fc = await fetch('/api/fantasycalc').then(r => r.ok ? r.json() : []);
-      const map = {};
-      for (const item of (Array.isArray(fc) ? fc : [])) {
-        const sid = item.player?.sleeperId || item.player?.maybeSleeperID;
-        if (sid) map[String(sid)] = item.value ?? 0;
+// ── FantasyCalc values ───────────────────────────────────────────────────────
+// Keyed 'dynasty|QBs|PPR' (scoutFcKey). One league uses its own settings. Every
+// league at once can only show one number a player: superflex for dynasty, 1QB
+// for redraft, full PPR.
+const WV_FC_DEFAULT = { dynasty: 'true|2|1', redraft: 'false|1|1' };
+
+function wvFcKey(lgId) {
+  const d = lgId && S.leagueDetails[lgId];
+  if (!d) return WV_FC_DEFAULT[WV.mode];
+  // ESPN's settings arrive parsed (loadOneEspnLeague) rather than as roster slots.
+  const key = scoutFcKey(d.source === 'espn' ? { roster_positions: d._espnSuperflex ? ['SUPER_FLEX'] : [], scoring_settings: d._espnScoring } : d);
+  return key.replace(/^\w+/, WV.mode === 'dynasty');
+}
+function wvFcLabel(key) {
+  const [, qbs, ppr] = key.split('|');
+  return `${qbs === '2' ? 'superflex' : '1QB'}, ${{ 1: 'full PPR', 0.5: 'half PPR', 0: 'no PPR' }[ppr]}`;
+}
+// {pid: value}, or {} when it didn't load. The dynasty default is the map every tab shares.
+const _wvFcLoads = {};
+function wvLoadFcKey(key) {
+  return _wvFcLoads[key] ||= (async () => {
+    try {
+      if (key !== WV_FC_DEFAULT.dynasty) {
+        const map = await scoutLoadFc(key);
+        if (!Object.keys(map).length) delete SC.fcCache[key];   // an empty answer isn't one: ask again next time
+        return map;
       }
-      RS.fcMap = map;
-    }
-    return RS.fcMap;
-  } catch { return {}; }
+      if (!Object.keys(RS.fcMap).length) {
+        const fc = await fetch('/api/fantasycalc').then(r => r.ok ? r.json() : []);
+        const map = {};
+        for (const item of (Array.isArray(fc) ? fc : [])) {
+          const sid = item.player?.sleeperId || item.player?.maybeSleeperID;
+          if (sid) map[String(sid)] = item.value ?? 0;
+        }
+        RS.fcMap = map;
+      }
+      return RS.fcMap;
+    } catch { return {}; }
+    finally { delete _wvFcLoads[key]; }
+  })();
+}
+// The values for the league on screen: {map, key}, or null while they load. If
+// they can't be had, the mode's default stands in (key then says which).
+function wvFcFor(lgId) {
+  const key = wvFcKey(lgId), std = { map: WV.fcMap, key: WV_FC_DEFAULT[WV.mode] };
+  if (key === std.key || WV.fcFailed[key]) return std;
+  if (SC.fcCache[key]) return { map: SC.fcCache[key], key };
+  wvLoadFcKey(key).then(map => {
+    if (!Object.keys(map).length) WV.fcFailed[key] = true;
+    if (S.tab === 'waivers' && WC.step !== 'sending') wvRedrawBody();
+  });
+  return null;
 }
 
 async function loadWaiverData() {
@@ -586,9 +620,10 @@ async function loadWaiverData() {
     // ESPN, MFL and Yahoo leagues join S.leagues after Sleeper's. Scanning before
     // they're in would leave them out until the next Refresh.
     if (statEl) statEl.textContent = 'Loading leagues and values…';
-    const [fcMap] = await Promise.all([wvLoadFc(WV.mode), Promise.resolve(S.espnReady).catch(() => {})]);
+    const [fcMap] = await Promise.all([wvLoadFcKey(WV_FC_DEFAULT[WV.mode]), Promise.resolve(S.espnReady).catch(() => {})]);
     if (seq !== WV.loadSeq) return;
     WV.fcMap = fcMap;
+    WV.fcFailed = {};   // Refresh asks again
 
     // loadUser() fires the per-league detail fetches without awaiting them, and
     // both rsLeagueCategory and lsIsGuillotine read S.leagueDetails — so settle

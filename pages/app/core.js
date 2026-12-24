@@ -83,7 +83,8 @@ const WV = {
   layout:             WV_SAVED.layout || (WV_SAVED.views?.[WV_SAVED.mode] === 'ranks' && WV_SAVED.rankLayout !== 'list' ? 'league' : 'players'),
   list:               WV_SAVED.list || WV_SAVED.views?.[WV_SAVED.mode] || 'fc',
   loaded:             false,
-  fcMap:              {},
+  fcMap:              {},   // FantasyCalc values for every league at once; one league's own come from wvFcFor
+  fcFailed:           {},   // {key: true} — a league's own values that didn't load
   rosteredByLeague:   {},  // {lgId: Set<pid>}
   // vs Rankings list, one per mode: src 'myranks' | 'csv'; setId = chosen My Ranks set.
   // rows = [{name, pos, rank, posRank, tier, team, ppg, bye, pid}]
