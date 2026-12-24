@@ -400,6 +400,7 @@ details.pos-group[open] > summary .pos-group-toggle { transform: rotate(90deg); 
   <script src="/shared-auth.js?v=20261212"></script>
 <script src="/shared-core.js?v=20261209"></script>
 <script src="/shared-utils.js?v=20261222"></script>
+<script src="/miracle.js?v=20261221"></script>
 <script src="/matchup-tracker.js?v=20261223"></script>
 <script src="/league-matchups.js?v=20261223"></script>
 <script>
@@ -429,6 +430,8 @@ const S = {
   playerMap:       {},
   nflGames:        [],
   matchupResults:  [],
+  mnmProj:         null, // Sleeper week projections {pid: line}; null = couldn't be read
+  hiddenZero:      0,    // players left off the lists because nobody projects them to score
   espnSkips:       [], // [{name, reason}] — ESPN leagues that dropped out of a load
   processedGames:  null, // cached after loadMatchups
   activeDetail:    null, // { gameKey, pid }
@@ -599,13 +602,15 @@ async function loadMatchups() {
 
   try {
     // Players must load before matchups so ESPN name lookup can resolve Sleeper IDs
-    const [players, nflGames] = await Promise.all([
+    const [players, nflGames, proj] = await Promise.all([
       fetch(`${API}/players`).then(r => r.json()),
       fetch(`${API}/espn/games?week=${week}&season=${S.season}`).then(r => r.ok ? r.json() : []),
+      fetch(`${API}/sleeper/projections/nfl/regular/${S.season}/${week}`).then(r => r.ok ? r.json() : null).catch(() => null),
     ]);
     if (seq !== S.loadSeq) return;   // the week changed while this ran
     S.playerMap = players || {};
     S.nflGames  = nflGames || [];
+    S.mnmProj   = proj && Object.keys(proj).length ? proj : null;
 
     // Contending leagues only — every section here is about them. (Every league's
     // matchup, rebuilders included, is the Scoreboard's job: /scoreboard.)
@@ -718,6 +723,14 @@ setInterval(rfmAutoTick, 15000);
 document.addEventListener('visibilitychange', rfmAutoTick);
 document.getElementById('auto-refresh').checked = rfmAutoOn();
 
+// Has this player scored, or is he projected to (0.1+ as shown), in this league's
+// scoring? ESPN leagues use ESPN's own projection, else Sleeper's.
+function rfmInPlay(m, pid, ctx) {
+  if (m?.players_points?.[pid]) return true;
+  const proj = m?.line?.find(l => l.pid === pid)?.proj ?? ctx.sleeperPts(pid);
+  return proj >= 0.05;
+}
+
 // ── Process Games ─────────────────────────────────────────────────────────────
 function processGames() {
   const teamToGame = {};
@@ -728,8 +741,10 @@ function processGames() {
 
   const gameData = {};
 
-  for (const { league, myMatchup, oppMatchup, bye, out } of S.matchupResults) {
+  for (const row of S.matchupResults) {
+    const { league, myMatchup, oppMatchup, bye, out } = row;
     if (bye || out) continue;   // nothing rides on a bye or a consolation game
+    const ctx      = lmCtx(row, {});
     const pref     = S.prefs[league.league_id] || { value: 0, contender: true };
     const isBB     = league.settings?.best_ball === 1;
     const myPids   = (isBB ? myMatchup.players   : myMatchup.starters)   || [];
@@ -750,10 +765,11 @@ function processGames() {
           pid, player,
           myCount: 0, myValue: 0, myLeagues: [],
           oppCount: 0, oppValue: 0, oppLeagues: [],
-          rootScore: 50,
+          rootScore: 50, inPlay: false,
         };
       }
       const p = gameData[gameKey].players[pid];
+      p.inPlay = p.inPlay || rfmInPlay(side === 'my' ? myMatchup : oppMatchup, pid, ctx);
       if (side === 'my') {
         p.myCount++;
         p.myValue += pref.value;
@@ -769,6 +785,20 @@ function processGames() {
 
     myPids.forEach(pid => addPlayer(pid, 'my'));
     oppPids.forEach(pid => addPlayer(pid, 'opp'));
+  }
+
+  // Out, IR and deep best ball benches: off the lists unless some league has them
+  // projected to score (or they already have). The whole player goes, never one side
+  // of him, so the counts and root scores of everyone left are untouched. With no
+  // projections to go on, nobody is hidden.
+  S.hiddenZero = 0;
+  if (S.mnmProj) {
+    for (const [key, gd] of Object.entries(gameData)) {
+      for (const p of Object.values(gd.players)) {
+        if (!p.inPlay) { delete gd.players[p.pid]; S.hiddenZero++; }
+      }
+      if (!Object.keys(gd.players).length) delete gameData[key];
+    }
   }
 
   // Root scores: the shared definition (matchup-tracker.js), so the Scoreboard's
@@ -815,6 +845,8 @@ function renderGameCards() {
       msg = `You have no title or 3rd place game in any contending league in Week ${S.week}, so there's nobody to root for.`;
     } else if (noStarters) {
       msg = `Your contending leagues have no starters set for Week ${S.week} yet (rosters may not be drafted, or lineups aren't locked in).`;
+    } else if (S.hiddenZero) {
+      msg = `Nobody in your contending leagues' matchups is projected to score in Week ${S.week}.`;
     } else {
       msg = `No players found in contending leagues for Week ${S.week}. Make sure leagues are checked and you have active matchups.`;
     }
@@ -973,9 +1005,10 @@ function renderPlayersSection() {
     }
   }
 
+  const hidden = S.hiddenZero ? `${S.hiddenZero} projected for 0 hidden` : '';
   if (!allPlayers.length) {
     container.innerHTML = '<div class="game-col-empty" style="padding:14px 16px">No player data available.</div>';
-    if (infoEl) infoEl.textContent = '';
+    if (infoEl) infoEl.textContent = hidden;
     return;
   }
 
@@ -1027,7 +1060,7 @@ function renderPlayersSection() {
   }).join('');
 
   container.innerHTML = html || '<div class="game-col-empty" style="padding:14px 16px">No players in tracked positions.</div>';
-  if (infoEl) infoEl.textContent = `${totalShown} player${totalShown !== 1 ? 's' : ''}`;
+  if (infoEl) infoEl.textContent = `${totalShown} player${totalShown !== 1 ? 's' : ''}${hidden ? ` · ${hidden}` : ''}`;
 }
 
 function togglePlayerSectionDetail(pid, gameKey) {
