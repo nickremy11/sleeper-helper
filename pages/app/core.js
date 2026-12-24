@@ -78,11 +78,13 @@ const PF = {
 const WV_SAVED = (() => { try { return JSON.parse(localStorage.getItem('wv_prefs_v2')) || {}; } catch { return {}; } })();
 const WV = {
   mode:               WV_SAVED.mode === 'redraft' ? 'redraft' : 'dynasty',
-  views:              { dynasty: 'fc', redraft: 'trending', ...(WV_SAVED.views || {}) },  // see WV_VIEWS
+  // 'players' | 'league', and the players table's list: 'fc' | 'trending' | 'ranks'. The
+  // fallbacks read what the older layout saved (a view per mode, a grid / list switch).
+  layout:             WV_SAVED.layout || (WV_SAVED.views?.[WV_SAVED.mode] === 'ranks' && WV_SAVED.rankLayout !== 'list' ? 'league' : 'players'),
+  list:               WV_SAVED.list || WV_SAVED.views?.[WV_SAVED.mode] || 'fc',
   loaded:             false,
   fcMap:              {},
   rosteredByLeague:   {},  // {lgId: Set<pid>}
-  rows:               [],  // FC Value table rows (dynasty)
   // vs Rankings list, one per mode: src 'myranks' | 'csv'; setId = chosen My Ranks set.
   // rows = [{name, pos, rank, posRank, tier, team, ppg, bye, pid}]
   ranks: {
@@ -93,18 +95,16 @@ const WV = {
   mrError:            null,
   trend:              {},    // {adds_24|adds_48: {list:[{pid, signal}]} | {loading} | {error}} — Sleeper trending adds
   trendHours:         WV_SAVED.trendHours === 48 ? 48 : 24,
-  trendAvailOnly:     WV_SAVED.trendAvailOnly !== false,
   myByLeague:         {},  // {lgId: Set<pid>} — my own roster, for the grid's green
-  gridLeagueId:       null,// vs Rankings grid: the one league on screen (see wvGridHtml)
+  gridLeagueId:       null,// View by league: the one league on screen (see wvGridHtml)
   gridFaOnly:         false,
-  rankLayout:         WV_SAVED.rankLayout === 'list' ? 'list' : 'grid',  // vs Rankings: 'grid' | 'list' (Top available)
-  listLeagueId:       '__all',  // Top available: one league id, or '__all' (WV_LIST_ALL)
+  listLeagueId:       '__all',  // players table: one league id, or '__all' (WV_LIST_ALL)
   listPos:            'ALL',
   listShown:          50,
   q:                  '',    // player search box (wvSearch) — any player, not just the view's list
   names:              null,  // [[pid, normalised name]] for it, built on first use
   expandedKey:        null,
-  sortCol:            'adjVal',
+  sortCol:            null,   // null = the list's own order (WV_LISTS)
   sortDir:            -1,
   skippedCount:       0,
   weekProj:           {},  // {pid: projected stat line} — Sleeper, upcoming week (wvLoadWeekProj)
@@ -536,9 +536,9 @@ function viewBarHtml(group, active) {
 }
 
 // The ranks grid and the waiver vs Rankings grid are the views that earn more than
-// the site's 900px column. Waivers is view-dependent, so wvSetMode / wvSetView re-apply it.
+// the site's 900px column. Waivers is view-dependent, so wvViewChanged / wvSetMode re-apply it.
 function wvApplyWide(tab) {
-  const wide = tab === 'ranksgrid' || tab === 'roi' || (tab === 'waivers' && wvView() === 'ranks' && WV.rankLayout === 'grid');
+  const wide = tab === 'ranksgrid' || tab === 'roi' || (tab === 'waivers' && wvView() === 'league');
   document.querySelector('.main')?.classList.toggle('wide', wide);
 }
 

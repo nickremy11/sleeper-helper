@@ -1,52 +1,66 @@
 // Waivers tab
 
 // ── 3. Waivers ────────────────────────────────────────────────────────────────
-// Two modes (WV.mode — which leagues are scanned) × a few views each (WV.views):
-//   dynasty: fc (FantasyCalc value table) · trending · ranks
-//   redraft: trending · ranks
+// Two views (WV.layout), the same for dynasty and redraft leagues (WV.mode):
+//   players  a table of who is free, in the order of one list (WV.list):
+//            fc (FantasyCalc value) · trending (Sleeper adds) · ranks (vs Rankings)
+//   league   one league at a time: the ranking list as a grid, ownership painted on
 // Every view reads the same per-league ownership (wvLoadLeagueRosters), loaded
 // once per mode; switching view never refetches rosters.
 
-const WV_VIEWS = {
-  dynasty: [['fc', 'FC Value'], ['trending', 'Trending'], ['ranks', 'vs Rankings']],
-  redraft: [['trending', 'Trending'], ['ranks', 'vs Rankings']],
+const WV_LAYOUTS = [['players', 'View available players'], ['league', 'View by league']];
+// The column each list is sorted by when you pick it.
+const WV_LISTS = {
+  fc:       { label: 'FC Value',    col: 'fcVal', dir: -1 },
+  trending: { label: 'Trending',    col: 'lead',  dir: 1 },
+  ranks:    { label: 'vs Rankings', col: 'lead',  dir: 1 },
 };
 const WV_PREFS_KEY = 'wv_prefs_v2';
 
-function wvView() {
-  const v = WV.views[WV.mode];
-  return WV_VIEWS[WV.mode].some(([k]) => k === v) ? v : WV_VIEWS[WV.mode][0][0];
-}
-// The ranking list behind the vs Rankings view — one per mode, since a dynasty
-// board and a redraft board are different lists.
+// 'league', or the list the available-players table is on.
+function wvView() { return WV.layout === 'league' ? 'league' : WV_LISTS[WV.list] ? WV.list : 'fc'; }
+const wvUsesRanks = () => ['league', 'ranks'].includes(wvView());
+// The ranking list behind vs Rankings — one per mode, since a dynasty board and
+// a redraft board are different lists. Both views share it.
 function wvRanks() { return WV.ranks[WV.mode]; }
 
 function wvSavePrefs() {
   try {
     localStorage.setItem(WV_PREFS_KEY, JSON.stringify({
-      mode: WV.mode, views: WV.views, trendHours: WV.trendHours,
-      trendAvailOnly: WV.trendAvailOnly, rankLayout: WV.rankLayout,
+      mode: WV.mode, layout: WV.layout, list: WV.list, trendHours: WV.trendHours,
       rankSrc: { dynasty: WV.ranks.dynasty.src, redraft: WV.ranks.redraft.src },
       mrSet:   { dynasty: WV.ranks.dynasty.setId, redraft: WV.ranks.redraft.setId },
     }));
   } catch {}
 }
 
-const WV_HINT = {
-  'dynasty:fc':       'Dynasty leagues · free agents with FC value ≥ 100 (TE ×2)',
-  'dynasty:trending': 'Dynasty leagues · Sleeper’s most-added players',
-  'dynasty:ranks':    'Your ranking list (My Ranks, a CSV or this week’s sheet) against your dynasty leagues · as a grid over one league, or the top ranked players still available',
-  'redraft:trending': 'Redraft leagues · Sleeper’s most-added players · guillotine leagues excluded',
-  'redraft:ranks':    'Your ranking list (My Ranks, a CSV or this week’s sheet) against your redraft leagues · as a grid over one league, or the top ranked players still available · guillotine leagues excluded',
-};
+function wvHint() {
+  const dyn = WV.mode === 'dynasty';
+  return {
+    league:   'Your rankings over one league: your players in green, free agents in yellow',
+    fc:       dyn ? 'Free agents with a FantasyCalc dynasty value of 100 or more (TE ×2)' : 'Free agents by FantasyCalc redraft value (1QB, PPR). FantasyCalc doesn’t price K or D/ST',
+    trending: 'Free agents by how many Sleeper leagues added them lately',
+    ranks:    'Free agents in the order of your rankings',
+  }[wvView()] + (dyn ? '' : ' · guillotine leagues excluded');
+}
+
+// Leagues that should be here and aren't, named, so a missing one never just looks fully rostered.
+function wvProblemsHtml() {
+  if (!WV.loaded) return '';
+  const names = wvLeagues().filter(lg => WV.rosteredByLeague[lg.league_id] === null).map(lg => lg.name || lg.league_id);
+  if (WV.mode === 'redraft' && S.espnSettings?.has_credentials) {
+    for (const id of S.espnSettings.league_ids || []) if (!S.leagues.some(l => l.league_id === 'espn_' + id)) names.push('ESPN league ' + id);
+  }
+  return names.length ? `<p class="wv-note" style="color:var(--c-red);">Couldn’t read ${esc(names.join(', '))}. Refresh to try again${names.some(n => n.startsWith('ESPN league')) ? ', or check your ESPN sign-in in <a href="https://ffhistorian.com/profile/#connections">your profile</a>' : ''}.</p>` : '';
+}
 
 function renderWaivers() {
   // A load finishing redraws the whole tab: keep the cursor in the search box.
   const box = document.getElementById('wv-search');
   const caret = box && box === document.activeElement ? box.selectionStart : null;
-  const isDyn = WV.mode === 'dynasty';
   const view  = wvView();
-  const msg   = s => `<span style="font-family:var(--font-body),serif;font-size:0.82rem;font-style:italic;color:var(--brown-light);">${s}</span>`;
+  const pill  = (on, fn, label) => `<button class="pos-pill${on ? ' active' : ''}" aria-pressed="${on}" onclick="${fn}">${label}</button>`;
+  const lbl   = t => `<span class="filter-lbl-rs">${t}</span>`;
 
   // Loads by itself on arrival (and after a mode switch) — the button is for
   // re-reading later. Flagged before the paint so it shows the loading state.
@@ -57,17 +71,15 @@ function renderWaivers() {
     <div class="tab-header" style="margin-bottom:16px;">
       <div class="section-head" style="margin-bottom:0;flex:1;"><h2>Waivers</h2><div class="section-head-line"></div></div>
     </div>
+    <nav class="view-bar" aria-label="Views">${WV_LAYOUTS.map(([k, label]) =>
+      `<a href="/?tab=waivers"${WV.layout === k ? ' class="active" aria-current="page"' : ''} onclick="wvSetLayout('${k}');return false;">${label}</a>`).join('')}</nav>
     <div class="wv-mode-bar">
-      <span class="filter-lbl-rs">Mode</span>
-      <button class="pos-pill${isDyn?' active':''}" onclick="wvSetMode('dynasty')">Dynasty</button>
-      <button class="pos-pill${!isDyn?' active':''}" onclick="wvSetMode('redraft')">Redraft</button>
-      <span class="filter-lbl-rs" style="margin-left:14px;">View</span>
-      ${WV_VIEWS[WV.mode].map(([k, label]) =>
-        `<button class="pos-pill${view === k ? ' active' : ''}" onclick="wvSetView('${k}')">${label}</button>`).join('')}
+      ${lbl('Leagues')}${pill(WV.mode === 'dynasty', "wvSetMode('dynasty')", 'Dynasty')}${pill(WV.mode === 'redraft', "wvSetMode('redraft')", 'Redraft')}
+      ${view === 'league' ? '' : `<span style="width:14px;"></span>${lbl('Sort by')}${Object.entries(WV_LISTS).map(([k, l]) => pill(view === k, `wvSetList('${k}')`, l.label)).join('')}`}
+      ${view === 'trending' ? `<span style="width:14px;"></span>${lbl('Added in')}${[24, 48].map(h => pill(WV.trendHours === h, `wvSetTrend(${h})`, h + 'h')).join('')}` : ''}
     </div>
-    <div style="margin:-8px 0 14px;">${msg(WV_HINT[WV.mode + ':' + view] || '')}</div>
-    ${view === 'ranks' ? `<div id="wv-src-row">${wvRankSourceHtml()}</div>` : ''}
-    ${view === 'trending' ? wvTrendControlsHtml() : ''}
+    <p class="wv-note" style="margin:-8px 0 14px;">${esc(wvHint())}</p>
+    ${wvUsesRanks() ? `<div id="wv-src-row">${wvRankSourceHtml()}</div>` : ''}
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;flex-wrap:wrap;">
       <button class="setup-btn" id="wv-load-btn" onclick="loadWaiverData()" style="height:32px;" ${WV.loading ? 'disabled' : ''}>${WV.loading ? 'Loading…' : WV.loaded ? '↻ Refresh' : 'Load'}</button>
       <span class="setup-status" id="wv-load-status" style="margin:0;"></span>
@@ -75,8 +87,9 @@ function renderWaivers() {
       <input type="search" class="search-input" id="wv-search" style="flex:0 1 300px;margin-left:auto;" placeholder="Search any player…" aria-label="Search any player" autocomplete="off"
         value="${esc(WV.q)}" oninput="wvSearch(this)" />
     </div>
+    ${wvProblemsHtml()}
     <div id="wv-table-wrap">
-      ${WV.loaded ? wvRenderTable() : WV.loading ? loading(isDyn ? 'Scanning dynasty leagues' : 'Loading redraft rosters') : `<div class="empty-state"><p>Click Load to pull rosters</p></div>`}
+      ${WV.loaded ? wvRenderTable() : WV.loading ? loading(`Scanning ${WV.mode} leagues`) : `<div class="empty-state"><p>Click Load to pull rosters</p></div>`}
     </div>
   </div>`);
   if (caret != null) {
@@ -87,7 +100,7 @@ function renderWaivers() {
 
   if (autoLoad) loadWaiverData();
   if (view === 'trending') wvEnsureTrend();
-  if (view === 'ranks') wvEnsureRankSource();
+  if (wvUsesRanks()) wvEnsureRankSource();
 }
 
 function wvRedrawBody() {
@@ -131,18 +144,13 @@ function wvSearchPids(q) {
 function wvSearchHtml() {
   const pids = wvSearchPids(WV.q);
   if (!pids.length) return `<div class="empty-state"><p>No player matches “${esc(WV.q.trim())}”</p></div>`;
-  const ss = PPG_PPR_SCORING, dyn = WV.mode === 'dynasty';
   const total = wvLeagues().filter(lg => WV.rosteredByLeague[lg.league_id]).length;
-  const num = (v, dp = 1) => `<td class="wv-num">${v != null ? (dp ? v.toFixed(dp) : v.toLocaleString()) : '<span style="color:var(--brown-light);">—</span>'}</td>`;
-  const heads = ['Player', 'Pos', ...(dyn ? ['FC Value'] : []), '# Available', 'Mine', 'PPG', WV.projWeek ? `Wk ${WV.projWeek} Proj` : 'Proj'];
+  const heads = ['Player', 'Pos', 'FC Value', '# Available', 'Mine', 'PPG', WV.projWeek ? `Wk ${WV.projWeek} Proj` : 'Proj'];
   const body = pids.slice(0, WV_SEARCH_MAX).map(pid => {
-    const p = S.players[pid], av = wvAvailability(pid), line = WV.weekProj[pid];
-    const pos = crNormPos(p.position) || luNormPos(p.position) || p.position || '';
-    const row = { pid, name: sleeperName(p) || pid, team: p.team || 'FA' };
-    return `<tr><td>${wvNameCell(row)}</td><td><span class="rs-pos rs-pos-${esc(pos)}">${esc(pos)}</span></td>`
-      + (dyn ? num(WV.fcMap[pid] ?? null, 0) : '')
-      + `<td class="wv-num">${av.leagues.length}</td><td class="wv-num">${av.mine || ''}</td>`
-      + num(playerSeasonPpg(pid, ss)) + num(line ? computeProjPts(line, ss) : null) + '</tr>'
+    const row = wvPlayerRow(pid);
+    return `<tr><td>${wvNameCell(row)}</td><td>${wvPosCell(row)}</td>${wvValueCell(row)}`
+      + `<td class="wv-num">${row.availCount}</td><td class="wv-num">${row.mine || ''}</td>`
+      + wvNum(row.seasonPpg) + wvNum(row.weekProj) + '</tr>'
       + wvExpandRow(row, heads.length);
   }).join('');
   const more = pids.length > WV_SEARCH_MAX ? ` Showing the first ${WV_SEARCH_MAX} of ${pids.length} matches.` : '';
@@ -151,10 +159,20 @@ function wvSearchHtml() {
     <thead><tr>${heads.map(h => `<th style="cursor:default;">${esc(h)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
-function wvSetView(v) {
-  if (wvView() === v) return;
+function wvSetLayout(k) {
+  if (WV.layout === k) return;
+  WV.layout = k;
+  wvViewChanged();
+}
+function wvSetList(k) {
+  if (WV.list === k) return;
+  WV.list = k;
+  WV.sortCol = WV_LISTS[k].col; WV.sortDir = WV_LISTS[k].dir;
+  WV.listShown = WV_LIST_PAGE;
+  wvViewChanged();
+}
+function wvViewChanged() {
   WV.q = '';   // picking a view means wanting its list
-  WV.views[WV.mode] = v;
   WV.expandedKey = null;
   wvSavePrefs();
   wvApplyWide('waivers');
@@ -167,24 +185,12 @@ function wvSetView(v) {
 // carries how many of MY leagues (this mode) he's free in.
 
 const WV_TREND_LIMIT = 100;   // how many signals are pulled
-const WV_TREND_SHOW  = 60;    // how many rows render after the availability filter
 
 function wvTrendKey() { return 'adds_' + WV.trendHours; }
 
-function wvTrendControlsHtml() {
-  const pill = (on, fn, label) => `<button class="pos-pill${on ? ' active' : ''}" onclick="${fn}">${label}</button>`;
-  return `<div class="wv-mode-bar" style="margin-top:-4px;">
-      <span class="filter-lbl-rs">Window</span>
-        ${pill(WV.trendHours === 24, "wvSetTrend('hours',24)", '24h')}
-        ${pill(WV.trendHours === 48, "wvSetTrend('hours',48)", '48h')}
-      <span style="width:14px;"></span>
-      ${pill(WV.trendAvailOnly, "wvSetTrend('avail')", '◎ Available somewhere only')}
-    </div>`;
-}
-
-function wvSetTrend(what, val) {
-  if (what === 'hours') WV.trendHours = val;
-  else if (what === 'avail') WV.trendAvailOnly = !WV.trendAvailOnly;
+function wvSetTrend(hours) {
+  if (WV.trendHours === hours) return;
+  WV.trendHours = hours;
   WV.expandedKey = null;
   wvSavePrefs();
   renderWaivers();
@@ -222,68 +228,140 @@ function wvAvailability(pid) {
   return { leagues, mine };
 }
 
-function wvTrendHtml() {
-  const key = wvTrendKey();
-  const t = WV.trend[key];
-  if (!t || t.loading) return loading('Loading Sleeper trending adds');
-  if (t.error) return `<div class="err-state">${esc(t.error)} — <a href="#" onclick="wvEnsureTrend(true);return false;">retry</a></div>`;
+// ── The available-players table ──────────────────────────────────────────────
+// One table for all three lists: the list decides who is in it, the order and a
+// column or two of its own; everything else reads the same.
+const WV_LIST_PAGE = 50;
+const WV_LIST_ALL  = '__all';
+const WV_LIST_POS  = ['ALL', 'QB', 'RB', 'WR', 'TE', 'K', 'DEF'];
 
-  const ss = PPG_PPR_SCORING;
-  const all = [];
-  for (const [i, x] of t.list.entries()) {
-    const p = S.players[x.pid];
-    if (!p) continue;
-    const pos = crNormPos(p.position) || luNormPos(p.position) || p.position || '';
-    // Dynasty leagues rarely start a K or D/ST, and their adds are week-to-week streaming.
-    if (WV.mode === 'dynasty' && (pos === 'K' || pos === 'DEF')) continue;
-    const av = wvAvailability(x.pid);
-    const line = WV.weekProj[x.pid];
-    all.push({
-      pid: x.pid, trendRank: i + 1, name: p.full_name || sleeperName(p) || x.pid, pos, team: p.team || 'FA',
-      signal: x.signal, fcVal: WV.fcMap[x.pid] ?? null,
-      availCount: av.leagues.length, leagues: av.leagues, mine: av.mine,
-      seasonPpg: playerSeasonPpg(x.pid, ss), weekProj: line ? computeProjPts(line, ss) : null,
-    });
-  }
-  const rows = (WV.trendAvailOnly ? all.filter(r => r.availCount > 0) : all).slice(0, WV_TREND_SHOW);
+function wvSetListLeague(v) { if (WC.step === 'sending') return wvRedrawBody(); WV.listLeagueId = v || WV_LIST_ALL; WV.listShown = WV_LIST_PAGE; WV.expandedKey = null; wcStop(); wvRedrawBody(); }
+function wvSetListPos(p)    { WV.listPos = p; WV.listShown = WV_LIST_PAGE; wvRedrawBody(); }
+function wvListMore()       { WV.listShown += WV_LIST_PAGE; wvRedrawBody(); }
 
-  const signalLabel = `Adds ${WV.trendHours}h`;
-  const note = `Adds across every Sleeper league in the last ${WV.trendHours} hours, not just yours.`;
-  const hidden = all.length - rows.length;
+const wvLeagueName = lg => (lg.name || lg.league_id) + (lg.source && lg.source !== 'sleeper' ? ` (${PLATFORM_NAMES[lg.source] || lg.source})` : '');
+// Leagues whose rosters were asked for; null among them = the read failed.
+const wvLoadedLeagues = () => wvLeagues().filter(lg => WV.rosteredByLeague[lg.league_id] !== undefined);
 
-  if (!rows.length) return `<p class="wv-note">${note}</p><div class="empty-state"><p>${WV.trendAvailOnly ? 'None of these players is free in any of your leagues' : 'Nothing trending right now'}</p></div>`;
-
-  const cols = [
-    { key: 'trendRank', label: '#' },
-    { key: 'name', label: 'Player' },
-    { key: 'pos', label: 'Pos' },
-    { key: 'signal', label: signalLabel, title: note },
-    ...(WV.mode === 'dynasty' ? [{ key: 'fcVal', label: 'FC Value' }] : []),
-    { key: 'availCount', label: '# Available', title: 'How many of your leagues in this mode have him on waivers' },
-    { key: 'mine', label: 'Mine', title: 'How many of your leagues in this mode you already roster him in' },
-    { key: 'seasonPpg', label: 'PPG', title: 'Season-to-date points per game played — Sleeper default PPR' },
-    { key: 'weekProj', label: WV.projWeek ? `Wk ${WV.projWeek} Proj` : 'Proj', title: 'Sleeper projection — Sleeper default PPR' },
-  ];
-  if (!cols.some(c => c.key === WV.sortCol)) { WV.sortCol = 'trendRank'; WV.sortDir = 1; }
-  const sorted = wvSortRows(rows);
-  const num = (v, dp = 1) => `<td class="wv-num">${v != null ? (dp ? v.toFixed(dp) : v.toLocaleString()) : '<span style="color:var(--brown-light);">—</span>'}</td>`;
-
-  const tbody = sorted.map(r => {
-    const sig = r.signal.toLocaleString();
-    const cells = `<td class="wv-num">${r.trendRank}</td><td>${wvNameCell(r)}</td><td><span class="rs-pos rs-pos-${esc(r.pos)}">${esc(r.pos)}</span></td>`
-      + `<td class="wv-num" style="color:var(--c-green);">${sig}</td>`
-      + (WV.mode === 'dynasty' ? num(r.fcVal, 0) : '')
-      + `<td class="wv-num">${r.availCount}</td><td class="wv-num">${r.mine || ''}</td>`
-      + num(r.seasonPpg) + num(r.weekProj);
-    return `<tr>${cells}</tr>` + wvExpandRow(r, cols.length);
-  }).join('');
-
-  return `<p class="wv-note">${note}${hidden > 0 && WV.trendAvailOnly ? ` ${hidden} rostered everywhere hidden.` : ''}</p>
-    <div style="overflow-x:auto;"><table class="rs-table">
-    <thead><tr>${cols.map(wvTh).join('')}</tr></thead><tbody>${tbody}</tbody></table></div>`;
+// Next week's projection. 0 under a scoring map that doesn't cover him (ESPN's
+// has no K or D/ST) isn't a projection of 0: say nothing instead.
+function wvProj(pid, ss) {
+  const line = WV.weekProj[pid];
+  if (!line) return null;
+  const v = computeProjPts(line, ss);
+  return !v && ss !== PPG_PPR_SCORING && computeProjPts(line, PPG_PPR_SCORING) ? null : v;
 }
 
-// ── Shared table pieces (FC Value + Trending) ────────────────────────────────
+// What every table shows about a player. lgId narrows it to one league.
+function wvPlayerRow(pid, { lgId = null, ss = PPG_PPR_SCORING, pos, name, team } = {}) {
+  const p = S.players[pid] || {};
+  pos = pos || crNormPos(p.position) || luNormPos(p.position) || p.position || '';
+  const raw = WV.fcMap[pid] ?? null, twice = WV.mode === 'dynasty' && pos === 'TE' && raw != null;
+  const av = lgId ? null : wvAvailability(pid), owned = lgId ? WV.rosteredByLeague[lgId] : null;
+  return {
+    pid, pos, name: p.full_name || sleeperName(p) || name || pid, team: p.team || team || 'FA',
+    fcRaw: raw, fcVal: twice ? raw * 2 : raw,
+    availCount: av ? av.leagues.length : owned && !owned.has(pid) ? 1 : 0, mine: av ? av.mine : 0,
+    seasonPpg: playerSeasonPpg(pid, ss), weekProj: wvProj(pid, ss),
+  };
+}
+
+// {rows, note} for the list on screen, or {html} when it has nothing to show yet.
+function wvListRows(opts) {
+  const view = wvView();
+  if (view === 'ranks') {
+    const ranks = wvRanks().rows;
+    if (!ranks.length) return { html: wvEmptyRanksHtml() };
+    const rows = [], posN = {};   // positional rank from list order, when the list carries none
+    for (const r of ranks) {
+      const pid = r.pid ? String(r.pid) : null, p = pid ? S.players[pid] : null;
+      const pos = luNormPos(String(r.pos || '').replace(/[^A-Za-z]/g, '')) || luNormPos(p?.position) || crNormPos(p?.position) || r.pos || '';
+      const posRank = r.posRank ?? (posN[pos] = (posN[pos] || 0) + 1);
+      if (pid) rows.push({ ...wvPlayerRow(pid, { ...opts, pos, name: r.name, team: r.team }), lead: r.rank, posRank, tier: r.tier ?? null });
+    }
+    return { rows };
+  }
+  if (view === 'trending') {
+    const t = WV.trend[wvTrendKey()];
+    if (!t || t.loading) return { html: loading('Loading Sleeper trending adds') };
+    if (t.error) return { html: `<div class="err-state">${esc(t.error)} — <a href="#" onclick="wvEnsureTrend(true);return false;">retry</a></div>` };
+    const rows = t.list.map((x, i) => S.players[x.pid] && { ...wvPlayerRow(x.pid, opts), lead: i + 1, adds: x.signal })
+      // Dynasty leagues rarely start a K or D/ST, and their adds are week-to-week streaming.
+      .filter(r => r && !(WV.mode === 'dynasty' && (r.pos === 'K' || r.pos === 'DEF')));
+    return { rows, note: 'Adds count every Sleeper league, not just yours.' };
+  }
+  const floor = WV.mode === 'dynasty' ? 100 : 1;
+  const rows = Object.keys(WV.fcMap).filter(pid => S.players[pid] && crNormPos(S.players[pid].position)).map(pid => wvPlayerRow(pid, opts)).filter(r => r.fcVal >= floor);
+  return Object.keys(WV.fcMap).length ? { rows } : { html: `<div class="err-state">FantasyCalc values didn’t load. Refresh to try again.</div>` };
+}
+
+function wvListHtml() {
+  const view = wvView(), leagues = wvLoadedLeagues();
+  if (!leagues.length) return `<div class="empty-state"><p>No ${WV.mode} leagues loaded</p></div>`;
+  const all  = !leagues.some(lg => lg.league_id === WV.listLeagueId);
+  const lgId = all ? null : WV.listLeagueId, lg = leagues.find(l => l.league_id === lgId);
+  // One league: its own scoring. Every league: Sleeper's stock PPR, labelled.
+  const lgSs = lgId ? wvLeagueScoring(lgId) : null, ss = lgSs || PPG_PPR_SCORING;
+  const ssLabel = lgSs ? 'this league’s scoring' : 'Sleeper default PPR';
+
+  const got = wvListRows({ lgId, ss });
+  if (got.html) return got.html;
+  const rows = got.rows.filter(r => r.availCount > 0 && (WV.listPos === 'ALL' || r.pos === WV.listPos));
+
+  const controls = `<div class="wv-mode-bar" style="margin-bottom:12px;">
+      <select aria-label="Leagues to check" onchange="wvSetListLeague(this.value)" style="max-width:300px;">
+        <option value="${WV_LIST_ALL}"${all ? ' selected' : ''}>All ${WV.mode} leagues (${leagues.length})</option>
+        ${leagues.map(l => `<option value="${esc(l.league_id)}"${l.league_id === lgId ? ' selected' : ''}>${esc(wvLeagueName(l))}</option>`).join('')}
+      </select>
+      ${WV_LIST_POS.map(k => `<button class="pos-pill${WV.listPos === k ? ' active' : ''}" aria-pressed="${WV.listPos === k}" onclick="wvSetListPos('${k}')">${k === 'ALL' ? 'All' : k === 'DEF' ? 'D/ST' : k}</button>`).join('')}
+      ${lg ? wvElsewhereHtml(lg) : ''}
+    </div>`;
+  const failed = lgId && !WV.rosteredByLeague[lgId];
+  const note = failed ? '<p class="wv-note">Rosters didn’t load for this league.</p>'
+    : `<p class="wv-note">${rows.length} player${rows.length === 1 ? '' : 's'} free${all ? ' in at least one league' : ' in this league'}. ${got.note ? got.note + ' ' : ''}PPG and projection use ${ssLabel}.</p>`;
+  if (!rows.length) return controls + note;
+
+  const weekly = view === 'ranks' && wvRanks().src === 'weekly';
+  const cols = [
+    ...(view === 'fc' ? [] : [{ key: 'lead', label: view === 'trending' ? '#' : weekly ? 'FLEX Rk' : 'Rank', cell: r => wvNum(r.lead, 0),
+      title: weekly ? 'The weekly sheet’s FLEX rank. QB, K and D/ST have none, so filter by position for those' : '' }]),
+    { key: 'name', label: 'Player', cell: r => `<td>${wvNameCell(r)}</td>` },
+    { key: 'pos', label: 'Pos', cell: r => `<td>${wvPosCell(r)}</td>` },
+    ...(view === 'ranks' ? [{ key: 'posRank', label: 'Pos Rk', cell: r => wvNum(r.posRank, 0) }, { key: 'tier', label: 'Tier', cell: r => wvNum(r.tier, 0) }] : []),
+    ...(view === 'trending' ? [{ key: 'adds', label: `Adds ${WV.trendHours}h`, cell: r => `<td class="wv-num" style="color:var(--c-green);">${r.adds.toLocaleString()}</td>` }] : []),
+    { key: 'fcVal', label: 'FC Value', cell: wvValueCell },
+    ...(all ? [
+      { key: 'availCount', label: '# Available', title: `How many of your ${WV.mode} leagues have him free`, cell: r => `<td class="wv-num">${r.availCount}</td>` },
+      { key: 'mine', label: 'Mine', title: `How many of your ${WV.mode} leagues you already have him in`, cell: r => `<td class="wv-num">${r.mine || ''}</td>` }] : []),
+    { key: 'seasonPpg', label: 'PPG', title: 'Season-to-date points per game played — ' + ssLabel, cell: r => wvNum(r.seasonPpg) },
+    { key: 'weekProj', label: WV.projWeek ? `Wk ${WV.projWeek} Proj` : 'Proj', title: 'Sleeper projection for the upcoming week — ' + ssLabel, cell: r => wvNum(r.weekProj) },
+  ];
+  if (!cols.some(c => c.key === WV.sortCol)) { WV.sortCol = WV_LISTS[view].col; WV.sortDir = WV_LISTS[view].dir; }
+  const shown = wvSortRows(rows).slice(0, WV.listShown), left = rows.length - shown.length;
+  return controls + note + `<div style="overflow-x:auto;"><table class="rs-table">
+      <thead><tr>${cols.map(wvTh).join('')}</tr></thead>
+      <tbody>${shown.map(r => `<tr>${cols.map(c => c.cell(r)).join('')}</tr>` + wvExpandRow(r, cols.length)).join('')}</tbody></table></div>`
+    + (left > 0 ? `<div style="text-align:center;margin-top:10px;"><button class="setup-btn" onclick="wvListMore()">Show ${Math.min(WV_LIST_PAGE, left)} more</button></div>` : '');
+}
+
+// ESPN, MFL and Yahoo are read-only here.
+function wvSiteUrl(lg) {
+  return lg.source === 'espn' ? `https://fantasy.espn.com/football/players/add?leagueId=${encodeURIComponent(lg.league_id.replace('espn_', ''))}` : '';
+}
+function wvElsewhereHtml(lg) {
+  if (!lg.source || lg.source === 'sleeper') return '';
+  const site = PLATFORM_NAMES[lg.source] || lg.source, url = wvSiteUrl(lg);
+  return `<span class="wv-note" style="margin:0;">View only: ${url ? `<a href="${url}" target="_blank" rel="noopener">add players on ${site} ↗</a>` : `add players on ${site}`}</span>`;
+}
+
+function wvNum(v, dp = 1) {
+  return `<td class="wv-num">${v != null && v !== '' ? (dp ? Number(v).toFixed(dp) : esc(String(v))) : '<span style="color:var(--brown-light);">—</span>'}</td>`;
+}
+const wvPosCell = r => `<span class="rs-pos rs-pos-${esc(r.pos)}">${esc(r.pos)}</span>`;
+function wvValueCell(r) {
+  if (r.fcVal == null) return wvNum(null);
+  return `<td class="wv-num">${r.fcVal.toLocaleString()}${r.fcVal !== r.fcRaw ? `<span style="font-size:0.75rem;color:var(--brown-light);margin-left:3px;">(${r.fcRaw.toLocaleString()}×2)</span>` : ''}</td>`;
+}
 function wvTh(c) {
   const sorted = WV.sortCol === c.key;
   const arr = sorted ? (WV.sortDir > 0 ? '▲' : '▼') : '⇅';
@@ -303,9 +381,9 @@ function wvNameCell(row) {
   const team = `<span style="font-family:var(--font-display),serif;font-size:0.61rem;letter-spacing:0.1em;color:var(--brown-light);margin-left:5px;">${esc(row.team)}</span>`;
   return `<button class="rs-name-btn${isExp ? ' rs-expanded' : ''}" onclick="wvToggle(${jsArg(row.pid)})">${esc(row.name)}${team} <span class="rs-chevron">▾</span></button>`;
 }
-// Top available narrowed to one league → claims there only. null = every league.
+// The table narrowed to one league → claims there only. null = every league.
 function wvOneLeague() {
-  return !wvSearching() && wvView() === 'ranks' && WV.rankLayout === 'list' && wvLeagues().some(lg => lg.league_id === WV.listLeagueId) ? [WV.listLeagueId] : null;
+  return !wvSearching() && wvView() !== 'league' && wvLeagues().some(lg => lg.league_id === WV.listLeagueId) ? [WV.listLeagueId] : null;
 }
 function wvExpandRow(row, colSpan) {
   if (WV.expandedKey !== row.pid) return '';
@@ -329,7 +407,7 @@ function wvRankSourceHtml() {
   if (R.src === 'weekly') {
     const has = luHaveRankings() && LU.ranks.week === LU.week;
     pick = `<button class="ghost-btn" style="font-size:0.64rem;" onclick="openRankingsUpload()">⬆ ${has ? 'Replace' : 'Upload'} Week ${LU.week} rankings</button>
-      <span style="font-family:var(--font-body),serif;font-size:0.78rem;font-style:italic;color:var(--brown-light);display:block;margin-top:4px;">The same weekly sheet the Lineups tab and its ranks grid use — upload it here or there. Columns are the sheet's positional lists; the list layout's Rank is its FLEX rank.</span>`;
+      <span style="font-family:var(--font-body),serif;font-size:0.78rem;font-style:italic;color:var(--brown-light);display:block;margin-top:4px;">The same weekly sheet the Lineups tab and its ranks grid use — upload it here or there. By league, columns are the sheet's positional lists; in the player table, Rank is its FLEX rank.</span>`;
   } else if (R.src === 'csv') {
     pick = `<input type="file" id="wv-file" accept=".csv,.txt" class="wv-file-input" onchange="wvUploadRankings(this)" />
       ${R.csvError ? `<span style="color:var(--c-red);font-size:0.85rem;">${esc(R.csvError)}</span>` : ''}
@@ -349,7 +427,7 @@ function wvRankSourceHtml() {
       </select>${R.loading ? ' <span style="font-style:italic;color:var(--brown-light);font-size:0.85rem;">loading…</span>' : ''}`;
   }
   return `<div class="wv-upload-row">
-      <span class="filter-lbl-rs">Rankings</span>${pill('myranks', 'My Ranks')}${pill('weekly', 'Weekly sheet')}${pill('csv', 'CSV (ROS)')}
+      <span class="filter-lbl-rs">Rankings</span>${pill('myranks', 'My Ranks')}${pill('weekly', 'Weekly ranks')}${pill('csv', 'CSV upload')}
       <span style="width:6px;"></span>${pick} ${status}
     </div>`;
 }
@@ -425,7 +503,7 @@ async function wvLoadWeekly() {
 }
 
 // Positional blocks only (each in the sheet's own order), so nobody appears
-// twice; the FLEX rank rides along as `rank` for the Top available list.
+// twice; the FLEX rank rides along as `rank` for the available-players table.
 const WV_WEEKLY_BLOCKS = ['QB', 'RB', 'WR', 'TE', 'DEF', 'K'];
 function wvWeeklyRows() {
   const have = luHaveRankings() && LU.ranks.week === LU.week;
@@ -467,6 +545,28 @@ function wvLeagues() {
     rsLeagueCategory(lg.league_id) === WV.mode && !lsIsGuillotine(lg.league_id));
 }
 
+// FantasyCalc values for one mode: the dynasty map every tab shares, or redraft
+// values at 1QB / PPR (Scout's fetch and cache). {} when it didn't load.
+async function wvLoadFc(mode) {
+  try {
+    if (mode === 'redraft') {
+      const key = 'false|1|1', map = await scoutLoadFc(key);
+      if (!Object.keys(map).length) delete SC.fcCache[key];   // an empty answer isn't one: ask again next time
+      return map;
+    }
+    if (!Object.keys(RS.fcMap).length) {
+      const fc = await fetch('/api/fantasycalc').then(r => r.ok ? r.json() : []);
+      const map = {};
+      for (const item of (Array.isArray(fc) ? fc : [])) {
+        const sid = item.player?.sleeperId || item.player?.maybeSleeperID;
+        if (sid) map[String(sid)] = item.value ?? 0;
+      }
+      RS.fcMap = map;
+    }
+    return RS.fcMap;
+  } catch { return {}; }
+}
+
 async function loadWaiverData() {
   const btn    = document.getElementById('wv-load-btn');
   const statEl = document.getElementById('wv-load-status');
@@ -480,24 +580,15 @@ async function loadWaiverData() {
     if (statEl) statEl.textContent = 'Loading players…';
     await loadPlayers();
 
-    // Upcoming-week projections for the FC and Trending tables — overlaps the fetches below.
+    // Upcoming-week projections — overlaps the fetches below.
     const projP = wvLoadWeekProj();
 
-    // FC values — reuse RS.fcMap if Rostership already fetched it
-    if (Object.keys(RS.fcMap).length > 0) {
-      WV.fcMap = RS.fcMap;
-    } else {
-      if (statEl) statEl.textContent = 'Loading FC values…';
-      try {
-        const fc = await fetch('/api/fantasycalc').then(r => r.ok ? r.json() : []);
-        RS.fcMap = {};
-        for (const item of (Array.isArray(fc) ? fc : [])) {
-          const sid = item.player?.sleeperId || item.player?.maybeSleeperID;
-          if (sid) RS.fcMap[String(sid)] = item.value ?? 0;
-        }
-        WV.fcMap = RS.fcMap;
-      } catch { WV.fcMap = {}; }
-    }
+    // ESPN, MFL and Yahoo leagues join S.leagues after Sleeper's. Scanning before
+    // they're in would leave them out until the next Refresh.
+    if (statEl) statEl.textContent = 'Loading leagues and values…';
+    const [fcMap] = await Promise.all([wvLoadFc(WV.mode), Promise.resolve(S.espnReady).catch(() => {})]);
+    if (seq !== WV.loadSeq) return;
+    WV.fcMap = fcMap;
 
     // loadUser() fires the per-league detail fetches without awaiting them, and
     // both rsLeagueCategory and lsIsGuillotine read S.leagueDetails — so settle
@@ -533,6 +624,7 @@ async function loadWaiverData() {
       else { eligible.push(lg); }
     }));
 
+    if (seq !== WV.loadSeq) return;
     WV.rosteredByLeague = {}; WV.myByLeague = {}; // clear stale data before new load
     if (statEl) statEl.textContent = `Fetching ${eligible.length} leagues…`;
     // Season stats for the grid's per-league PPG — overlaps the roster fan-out.
@@ -541,11 +633,14 @@ async function loadWaiverData() {
     await statsP;
     await projP;
 
-    // The FC Value table is cross-league and needs the row build; the grid
-    // renders one league at a time and keeps its league if it's still loaded.
     if (seq !== WV.loadSeq) return;
-    if (WV.mode === 'dynasty') wvBuildRows();
-    if (!eligible.some(lg => lg.league_id === WV.gridLeagueId)) WV.gridLeagueId = eligible[0]?.league_id || null;
+    // ESPN has no draft list to ask up front: near-empty rosters mean it hasn't drafted.
+    for (const lg of eligible) {
+      const owned = lg.source === 'espn' && WV.rosteredByLeague[lg.league_id];
+      if (owned && owned.size < (lg.total_rosters || 10) * 8) { delete WV.rosteredByLeague[lg.league_id]; skipped++; }
+    }
+    // The grid keeps its league if it's still loaded.
+    if (!eligible.some(lg => lg.league_id === WV.gridLeagueId)) WV.gridLeagueId = wvLoadedLeagues()[0]?.league_id || null;
     // Refresh re-reads the trending signal too.
     if (wvView() === 'trending' && WV.loaded) wvEnsureTrend(true);
     WV.loaded = true;
@@ -583,6 +678,7 @@ async function wvLoadLeagueRosters(lg) {
     season: S.nflState?.season,
     swid: S.espnSettings?.swid,
     byName: S._playersByName,
+    espnPid: luEspnPid,   // name + team + position: three Josh Johnsons are active
     sleeperUserId: S.userId,
     // Rostership may already hold every team for this league — skip the refetch.
     rosters: RS.leagueRosters[lg.league_id],
@@ -592,138 +688,7 @@ async function wvLoadLeagueRosters(lg) {
   WV.myByLeague[lg.league_id]       = res && res.mine;
 }
 
-// Dynasty FC Value table: every player FantasyCalc values ≥ 100 (TE ×2) who is
-// free in at least one of this mode's leagues.
-function wvBuildRows() {
-  const targetLeagues = wvLeagues();
-  const rows = [];
-  for (const [pid, player] of Object.entries(S.players)) {
-    const pos = crNormPos(player.position);
-    if (!pos) continue;
-    const fcVal  = WV.fcMap[pid] ?? 0;
-    const adjVal = pos === 'TE' ? fcVal * 2 : fcVal;
-    if (adjVal < 100) continue;
-
-    const availLeagues = [];
-    for (const lg of targetLeagues) {
-      const rostered = WV.rosteredByLeague[lg.league_id];
-      if (rostered && !rostered.has(pid)) availLeagues.push({ lgId: lg.league_id, lgName: lg.name || lg.league_id });
-    }
-    if (!availLeagues.length) continue;
-
-    rows.push({ pid, name: player.full_name || pid, pos, team: player.team || 'FA', fcVal, adjVal, availCount: availLeagues.length, leagues: availLeagues });
-  }
-  WV.rows = rows;
-}
-
-// ── vs Rankings: Grid | Top available ────────────────────────────────────────
-// Two layouts of the same ranking list. Grid = the whole list over one league,
-// ownership painted on. Top available = only the free agents, in the list's
-// order, with season PPG and next week's projection — one league, or every
-// league of this mode at once (then with a # Available count).
-
-const WV_LIST_PAGE = 50;
-const WV_LIST_ALL  = '__all';
-const WV_LIST_POS  = ['ALL', 'QB', 'RB', 'WR', 'TE', 'K', 'DEF'];
-
-function wvSetRankLayout(l) {
-  if (WV.rankLayout === l) return;
-  WV.rankLayout = l;
-  WV.expandedKey = null;
-  wvSavePrefs();
-  wvApplyWide('waivers');
-  wvRedrawBody();
-}
-function wvSetListLeague(v) { WV.listLeagueId = v || WV_LIST_ALL; WV.listShown = WV_LIST_PAGE; WV.expandedKey = null; wvRedrawBody(); }
-function wvSetListPos(p)    { WV.listPos = p; WV.listShown = WV_LIST_PAGE; wvRedrawBody(); }
-function wvListMore()       { WV.listShown += WV_LIST_PAGE; wvRedrawBody(); }
-
-function wvRanksHtml() {
-  const pill = (k, label) => `<button class="pos-pill${WV.rankLayout === k ? ' active' : ''}" onclick="wvSetRankLayout('${k}')">${label}</button>`;
-  const bar = `<div class="wv-mode-bar" style="margin-bottom:12px;"><span class="filter-lbl-rs">Layout</span>${pill('grid', 'Grid')}${pill('list', 'Top available')}</div>`;
-  return bar + (WV.rankLayout === 'list' ? wvRankListHtml() : wvGridHtml());
-}
-
-function wvRankListHtml() {
-  const ranks = wvRanks().rows;
-  if (!ranks.length) return wvEmptyRanksHtml();
-  const leagues = wvLeagues().filter(lg => WV.rosteredByLeague[lg.league_id] !== undefined);
-  if (!leagues.length) return `<div class="empty-state"><p>No ${WV.mode} leagues loaded — every one was skipped or failed to load</p></div>`;
-
-  const all  = WV.listLeagueId === WV_LIST_ALL || !leagues.some(lg => lg.league_id === WV.listLeagueId);
-  const lgId = all ? null : WV.listLeagueId;
-  // One league: its own scoring. Every league: Sleeper's stock PPR, labelled.
-  const lgSs = lgId ? wvLeagueScoring(lgId) : null;
-  const ss   = lgSs || PPG_PPR_SCORING;
-  const ssLabel = lgSs ? 'this league’s scoring' : 'Sleeper default PPR';
-  const owned = lgId ? WV.rosteredByLeague[lgId] : null;
-
-  const rows = [];
-  const posN = {};   // positional rank from list order, when the list carries none
-  for (const r of ranks) {
-    const p = r.pid ? S.players[String(r.pid)] : null;
-    const pos = luNormPos(String(r.pos || '').replace(/[^A-Za-z]/g, '')) || luNormPos(p?.position) || crNormPos(p?.position) || r.pos || '';
-    const posRank = r.posRank ?? (posN[pos] = (posN[pos] || 0) + 1);
-    if (!r.pid) continue;
-    const pid = String(r.pid);
-    if (WV.listPos !== 'ALL' && pos !== WV.listPos) continue;
-    let leagues;
-    if (lgId) {
-      if (!owned || owned.has(pid)) continue;
-      leagues = [];
-    } else {
-      leagues = wvAvailability(pid).leagues;
-      if (!leagues.length) continue;
-    }
-    const line = WV.weekProj[pid];
-    rows.push({
-      pid, rank: r.rank, posRank, tier: r.tier ?? null,
-      name: p?.full_name || r.name, pos, team: p?.team || r.team || 'FA',
-      availCount: leagues.length, leagues,
-      seasonPpg: playerSeasonPpg(pid, ss), weekProj: line ? computeProjPts(line, ss) : null,
-    });
-  }
-
-  const leagueSel = `<select onchange="wvSetListLeague(this.value)" style="max-width:300px;">
-      <option value="${WV_LIST_ALL}"${all ? ' selected' : ''}>All ${WV.mode} leagues (${leagues.length})</option>
-      ${leagues.map(lg => `<option value="${esc(lg.league_id)}"${lg.league_id === lgId ? ' selected' : ''}>${esc(lg.name || lg.league_id)}${lg.source === 'espn' ? ' (ESPN)' : ''}</option>`).join('')}
-    </select>`;
-  const posPills = WV_LIST_POS.map(k => `<button class="pos-pill${WV.listPos === k ? ' active' : ''}" onclick="wvSetListPos('${k}')">${k === 'ALL' ? 'All' : k === 'DEF' ? 'D/ST' : k}</button>`).join('');
-  const controls = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;">
-      <span style="font-size:0.65rem;color:var(--brown-light);">League:</span>${leagueSel}
-      <span style="width:8px;"></span>${posPills}
-    </div>`;
-  const note = `<p class="wv-note">${rows.length} ranked player${rows.length === 1 ? '' : 's'} free${all ? ' in at least one league' : ' in this league'}${lgId && !owned ? ' — rosters didn’t load for this league' : ''}. PPG and projection use ${ssLabel}.</p>`;
-  if (!rows.length) return controls + note;
-
-  const cols = [
-    { key: 'rank', label: wvRanks().src === 'weekly' ? 'FLEX Rk' : 'Rank', ...(wvRanks().src === 'weekly' ? { title: 'The weekly sheet’s FLEX rank — QB, K and D/ST have none, so filter by position for those' } : {}) },
-    { key: 'name', label: 'Player' },
-    { key: 'pos', label: 'Pos' },
-    { key: 'posRank', label: 'Pos Rk' },
-    { key: 'tier', label: 'Tier' },
-    ...(all ? [{ key: 'availCount', label: '# Available', title: 'How many of your leagues in this mode have him on waivers' }] : []),
-    { key: 'seasonPpg', label: 'PPG', title: 'Season-to-date points per game played — ' + ssLabel },
-    { key: 'weekProj', label: WV.projWeek ? `Wk ${WV.projWeek} Proj` : 'Proj', title: 'Sleeper projection for the upcoming week — ' + ssLabel },
-  ];
-  if (!cols.some(c => c.key === WV.sortCol)) { WV.sortCol = 'rank'; WV.sortDir = 1; }
-  const shown = wvSortRows(rows).slice(0, WV.listShown);
-  const num = (v, dp = 1) => `<td class="wv-num">${v != null && v !== '' ? (dp ? Number(v).toFixed(dp) : esc(String(v))) : '<span style="color:var(--brown-light);">—</span>'}</td>`;
-
-  const tbody = shown.map(r => {
-    const name = wvNameCell(r);
-    return `<tr>${num(r.rank, 0)}<td>${name}</td><td><span class="rs-pos rs-pos-${esc(r.pos)}">${esc(r.pos)}</span></td>`
-      + num(r.posRank, 0) + num(r.tier, 0)
-      + (all ? `<td class="wv-num">${r.availCount}</td>` : '')
-      + num(r.seasonPpg) + num(r.weekProj) + `</tr>` + wvExpandRow(r, cols.length);
-  }).join('');
-
-  return controls + note + `<div style="overflow-x:auto;"><table class="rs-table">
-      <thead><tr>${cols.map(wvTh).join('')}</tr></thead><tbody>${tbody}</tbody></table></div>`
-    + (rows.length > shown.length ? `<div style="text-align:center;margin-top:10px;"><button class="setup-btn" onclick="wvListMore()">Show ${Math.min(WV_LIST_PAGE, rows.length - shown.length)} more</button></div>` : '');
-}
-
-// ── vs Rankings grid ──────────────────────────────────────────────────────
+// ── View by league ──────────────────────────────────────────────────────
 // One league at a time, laid out like the Weekly Ranks Grid (and reusing its
 // .rg-* CSS): the uploaded sheet as side-by-side positional columns, banded by
 // tier, with ownership painted on top. The cross-league table this replaced
@@ -793,8 +758,8 @@ function wvGridHtml() {
   const ranks = wvRanks().rows;
   if (!ranks.length) return wvEmptyRanksHtml();
 
-  const leagues = wvLeagues().filter(lg => WV.rosteredByLeague[lg.league_id] !== undefined);
-  if (!leagues.length) return `<div class="empty-state"><p>No ${WV.mode} leagues loaded — every one was skipped or failed to load</p></div>`;
+  const leagues = wvLoadedLeagues();
+  if (!leagues.length) return `<div class="empty-state"><p>No ${WV.mode} leagues loaded</p></div>`;
 
   const lgId  = leagues.some(lg => lg.league_id === WV.gridLeagueId) ? WV.gridLeagueId : leagues[0].league_id;
   const owned = WV.rosteredByLeague[lgId] || null;   // null = rosters didn't load; see wvLoadLeagueRosters
@@ -821,7 +786,7 @@ function wvGridHtml() {
   for (const r of ranks) if (state(r) === 'fa') faCount++;
 
   const leagueSel = `<select onchange="wvSetGridLeague(this.value)" style="max-width:280px;">
-      ${leagues.map(lg => `<option value="${esc(lg.league_id)}" ${lg.league_id === lgId ? 'selected' : ''}>${esc(lg.name || lg.league_id)}${lg.source === 'espn' ? ' (ESPN)' : ''}</option>`).join('')}
+      ${leagues.map(lg => `<option value="${esc(lg.league_id)}" ${lg.league_id === lgId ? 'selected' : ''}>${esc(wvLeagueName(lg))}</option>`).join('')}
     </select>`;
 
   const note = !owned
@@ -831,7 +796,7 @@ function wvGridHtml() {
       <span style="font-size:0.65rem;color:var(--brown-light);">League:</span>${leagueSel}
       <button class="ghost-btn rg-pill ${WV.gridFaOnly ? 'on' : ''}" style="font-size:0.64rem;" onclick="wvToggleFaOnly()">◎ Free agents only</button>
       <span style="font-size:0.6rem;color:var(--gold-light);">${faCount} ranked free agent${faCount === 1 ? '' : 's'}</span>
-      ${note}
+      ${note}${wvElsewhereHtml(gridLg)}
       <span style="flex:1;"></span>
       <span class="rg-legend">
         <span><i class="rg-sw-on"></i>my roster</span>
@@ -907,74 +872,7 @@ function wvGridHtml() {
 
 function wvRenderTable() {
   if (wvSearching()) return wvSearchHtml();
-  const view = wvView();
-  if (view === 'ranks') return wvRanksHtml();
-  if (view === 'trending') return wvTrendHtml();
-  if (!WV.rows.length) return `<div class="empty-state"><p>No available players found above value threshold (100)</p></div>`;
-  if (!['name','pos','adjVal','availCount','seasonPpg','weekProj'].includes(WV.sortCol)) { WV.sortCol = 'adjVal'; WV.sortDir = -1; }
-
-  const isDyn = true;
-  // Season PPG + next week's projection, both scored with Sleeper's stock PPR
-  // table — a cross-league row has no single league to score to. Attached to
-  // the rows so they sort like any column.
-  const ss = PPG_PPR_SCORING;
-  for (const row of WV.rows) {
-    row.seasonPpg = playerSeasonPpg(row.pid, ss);
-    const line = WV.weekProj[row.pid];
-    row.weekProj = line ? computeProjPts(line, ss) : null;
-  }
-  const ssLabel = 'Sleeper default PPR';
-
-  const cols = isDyn
-    ? [{ key:'name', label:'Player' }, { key:'pos', label:'Pos' }, { key:'adjVal', label:'FC Value' }, { key:'availCount', label:'# Available' }]
-    : [{ key:'rank', label:'Rank' }, { key:'name', label:'Player' }, { key:'pos', label:'Pos' }, { key:'availCount', label:'# Available' }];
-  cols.push({ key:'seasonPpg', label:'PPG', title:`Season-to-date points per game played — ${ssLabel}` });
-  cols.push({ key:'weekProj', label: WV.projWeek ? `Wk ${WV.projWeek} Proj` : 'Proj', title:`Sleeper projection for week ${WV.projWeek ?? '?'} — ${ssLabel}` });
-
-  const dash = '<span style="color:var(--brown-light);">—</span>';
-  const numCell = (v, tip) => `<td style="font-family:var(--font-head),serif;color:var(--cream);"${tip ? ` title="${esc(tip)}"` : ''}>${v != null ? v.toFixed(1) : dash}</td>`;
-  const projCell = row => {
-    const gp = playerSeasonGp(row.pid);
-    return numCell(row.seasonPpg, row.seasonPpg != null ? `${gp} game${gp === 1 ? '' : 's'} played · ${ssLabel}` : '')
-         + numCell(row.weekProj, '');
-  };
-
-  const mkTh = c => {
-    const sorted = WV.sortCol === c.key;
-    const arr    = sorted ? (WV.sortDir > 0 ? '▲' : '▼') : '⇅';
-    return `<th onclick="wvSort('${c.key}')" class="${sorted?'rs-sorted':''}"${c.title ? ` title="${esc(c.title)}"` : ''}>${c.label}<span class="rs-arr">${arr}</span></th>`;
-  };
-
-  const sorted = [...WV.rows].sort((a, b) => {
-    const av = a[WV.sortCol], bv = b[WV.sortCol];
-    if (typeof av === 'string') return WV.sortDir * av.localeCompare(bv ?? '');
-    return WV.sortDir * ((av ?? 0) - (bv ?? 0));
-  });
-
-  const tbody = sorted.map(row => {
-    const isExp = WV.expandedKey === row.pid;
-    const posHtml = `<span class="rs-pos rs-pos-${row.pos}">${row.pos}</span>`;
-    const teamHtml = `<span style="font-family:var(--font-display),serif;font-size:0.61rem;letter-spacing:0.1em;color:var(--brown-light);margin-left:5px;">${esc(row.team)}</span>`;
-    const nameCell = `<button class="rs-name-btn${isExp?' rs-expanded':''}" onclick="wvToggle('${esc(row.pid)}')">${esc(row.name)}${teamHtml} <span class="rs-chevron">▾</span></button>`;
-
-    const valCell = isDyn
-      ? `<td style="font-family:var(--font-head),serif;color:var(--cream);">${row.adjVal}${row.pos==='TE'?`<span style="font-size:0.75rem;color:var(--brown-light);margin-left:3px;">(${row.fcVal}×2)</span>`:''}</td>`
-      : `<td style="font-family:var(--font-head),serif;color:var(--cream);">#${row.rank}</td>`;
-
-    const mainRow = isDyn
-      ? `<tr><td>${nameCell}</td><td>${posHtml}</td>${valCell}<td style="font-family:var(--font-head),serif;color:var(--cream);">${row.availCount}</td>${projCell(row)}</tr>`
-      : `<tr><td style="font-family:var(--font-head),serif;color:var(--cream);">#${row.rank}</td><td>${nameCell}</td><td>${posHtml}</td><td style="font-family:var(--font-head),serif;color:var(--cream);">${row.availCount}</td>${projCell(row)}</tr>`;
-
-    const colSpan = cols.length;
-    const expandRow = wvExpandRow(row, colSpan);
-
-    return mainRow + expandRow;
-  }).join('');
-
-  return `<div style="overflow-x:auto;"><table class="rs-table">
-    <thead><tr>${cols.map(mkTh).join('')}</tr></thead>
-    <tbody>${tbody}</tbody>
-  </table></div>`;
+  return wvView() === 'league' ? wvGridHtml() : wvListHtml();
 }
 
 function wvSort(col) {
@@ -982,7 +880,7 @@ function wvSort(col) {
     WV.sortDir *= -1;
   } else {
     WV.sortCol = col;
-    WV.sortDir = (col === 'trendRank' || col === 'rank' || col === 'posRank' || col === 'tier' || col === 'name' || col === 'pos' || col === 'team') ? 1 : -1;
+    WV.sortDir = (col === 'lead' || col === 'posRank' || col === 'tier' || col === 'name' || col === 'pos' || col === 'team') ? 1 : -1;
   }
   wvRedrawBody();
 }
@@ -1003,7 +901,7 @@ function wvSetMode(mode) {
   WV.loaded  = false;
   WV.loading = false;
   WV.loadSeq = (WV.loadSeq || 0) + 1;   // orphan any load still running for the old mode
-  WV.rows    = [];
+  WV.listShown = WV_LIST_PAGE;
   WV.expandedKey = null;
   wvSavePrefs();
   wvApplyWide('waivers');

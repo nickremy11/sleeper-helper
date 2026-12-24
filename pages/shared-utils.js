@@ -998,7 +998,7 @@ function tradeAssetsFromParam(str) {
 // everywhere else). `owned` holds players with no copy left to add, so "not in
 // owned" still means "available" in a multi-copy league.
 async function crLoadLeagueOwnership({ apiBase, leagueId, espn, espnId, season, swid,
-                                       byName, sleeperUserId, rosters, copies = 1 }) {
+                                       byName, sleeperUserId, rosters, copies = 1, espnPid }) {
   try {
     const owned = new Set(), mine = new Set();
     if (espn) {
@@ -1015,7 +1015,7 @@ async function crLoadLeagueOwnership({ apiBase, leagueId, espn, espnId, season, 
           // A D/ST ("Chargers D/ST") never matches by name — Sleeper's DEF
           // player_id IS the team code, so map ESPN's proTeamId straight to it.
           const nm  = pl.fullName || `${pl.firstName || ''} ${pl.lastName || ''}`.trim();
-          const pid = pl.defaultPositionId === 16
+          const pid = espnPid ? espnPid(pl) : pl.defaultPositionId === 16
             ? (ESPN_TEAM_MAP[pl.proTeamId] || null)
             : byName?.[normName(nm)];
           if (!pid) continue;
