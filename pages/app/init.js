@@ -101,3 +101,7 @@ async function saveTokenToAccount() {
   // loadUser() ends it once the leagues are in.
   if (!initUser?.sleeper_username) { S.booting = false; render(S.tab); }
 })();
+
+// League Summaries' live title odds and Expected $$$ keep up while games are on.
+setInterval(lsLiveTick, 15000);
+document.addEventListener('visibilitychange', lsLiveTick);

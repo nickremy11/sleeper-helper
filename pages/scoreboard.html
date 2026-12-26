@@ -99,6 +99,20 @@
 .mnm-need b { color: var(--gold-light); }
 .mnm-need-p { margin-top: 5px; padding-left: 8px; border-left: 2px solid var(--brown-mid); font-size: 0.88rem; }
 
+/* Playoffs: Expected $$$ beside the small tiles (markup from playoff-money.js) */
+.sb-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.sb-top .mnm-tiles { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+.sb-top.solo { grid-template-columns: 1fr; margin: 12px 0; }
+.sb-money { border-width: 2px; }
+.sb-money .rc-stat-lbl { font-family: var(--font-display), serif; font-size: 0.61rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--brown-light); }
+.sb-money .rc-big { font-family: var(--font-head), serif; font-weight: 700; font-size: 1.7rem; line-height: 1.2; color: var(--cream); }
+.sb-money .rc-net { font-size: 1.15rem; white-space: nowrap; }
+.sb-money .rc-pos { color: var(--c-green); }
+.sb-money .rc-neg { color: var(--c-red); }
+.sb-money .rc-sub { font-family: var(--font-body), serif; font-size: 0.85rem; color: var(--brown-light); }
+.sb-money a { color: var(--parchment); text-decoration: underline; }
+@media (max-width: 700px) { .sb-top { grid-template-columns: 1fr; } }
+
 /* ── LIVE MATCHUPS ── */
 .lm-bar { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 18px; margin-bottom: 14px; }
 .lm-filters { display: flex; flex-wrap: wrap; gap: 8px 16px; min-width: 0; }
@@ -301,9 +315,12 @@
 <script src="/shared-auth.js?v=20261212"></script>
 <script src="/shared-core.js?v=20261209"></script>
 <script src="/shared-utils.js?v=20261222"></script>
+<script src="/league-engine.js?v=20261225"></script>
 <script src="/miracle.js?v=20261117"></script>
 <script src="/matchup-tracker.js?v=20261223a"></script>
-<script src="/league-matchups.js?v=20261223"></script>
+<script src="/league-matchups.js?v=20261225"></script>
+<script src="/playoff-money.js?v=20261225"></script>
+<script src="/app/roi.js?v=20261225c"></script>
 <script>
 // Scoreboard — every head-to-head matchup this week, live: score now, projection
 // for what's left, win %, tiered Mortal Lock → Lost Cause. Split out of Root For Me,
@@ -405,6 +422,8 @@ async function loadLeagues() {
     const nflState = await stateRes.json();
     S.season = nflState.season || S.season;
     S.week   = nflState.display_week || nflState.week || 1;
+    S.nflState = nflState;
+    S.nowWeek  = S.week;
 
     const lgRes = await fetch(`${API}/sleeper/user/${S.userId}/leagues/nfl/${S.season}`);
     S.leagues = (await lgRes.json()) || [];
@@ -650,9 +669,102 @@ function lmFav(ev, lgId) {
 function lmLoaded(results) {
   LM.results = results;
   LM.week = S.loadedWeek;
+  if (sbIsNow()) lsSetLive(S.loadedWeek, results);
   lmBuild();
   lmDraw();
   lmLoadNames();
+  sbMoneyLoad().catch(e => console.warn('[Scoreboard] expected $:', e));
+}
+
+// ── Expected $$$ (playoffs only) ─────────────────────────────────────────────
+// League Summaries' own numbers (/playoff-money.js): what I've won + my live odds of
+// 1st / 2nd / 3rd × the payouts in the ROI Tracker. This gathers what that file reads:
+// each league's records, its bracket, and the ledger (/app/roi.js). The live week is
+// the board's own read, so the total moves with every Refresh.
+const LS = { leagueData: {}, brackets: {}, live: null, redraw: () => lmDraw() };
+const api = path => fetch(`${API}/sleeper${path}`).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+const getNflState = async () => S.nflState;
+async function mapLimit(items, limit, fn) {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) { try { await fn(items[next++]); } catch {} }
+  }));
+}
+// Rosters once per page; the names below read them too.
+const _sbRosters = {};
+const sbRosters = id => _sbRosters[id] ||= api(`/league/${id}/rosters`).catch(e => { delete _sbRosters[id]; throw e; });
+// The odds are about today, so the block is only for the week being played.
+const sbIsNow = () => S.loadedWeek != null && S.loadedWeek === S.nowWeek && S.nflState?.season_type === 'regular';
+
+async function sbMoneyLoad() {
+  if (!S.auth || !sbIsNow()) return;
+  S.players = S.playerMap;
+  S.leagueDetails = Object.fromEntries(S.leagues.map(lg => [lg.league_id,
+    lg.source === 'espn' ? { ...lg, _espnId: lg.league_id.replace('espn_', '') } : lg]));
+  const week = S.loadedWeek;
+  await mapLimit(S.leagues.filter(lg => !lsIsGuillotine(lg.league_id)), 8, async lg => {
+    const id = lg.league_id, old = LS.leagueData[id];
+    if (lg.source === 'espn') {
+      const e = LM_ESPN_WEEK[id]; if (!e) return;
+      const teams = e.data.teams || [], ss = e.data.settings?.scheduleSettings || {};
+      LS.leagueData[id] = { myRosterId: e.myTeamId, playoffTeams: ss.playoffTeamCount ?? Math.floor(teams.length / 2), pp: old?.pp,
+        rosterStats: Object.fromEntries(teams.map(t => [t.id, { wins: t.record?.overall?.wins || 0, fpts: t.record?.overall?.pointsFor || 0 }])),
+        _espn: { settings: e.data.settings, schedule: e.data.schedule || [], seedOf: Object.fromEntries(teams.map(t => [t.id, t.playoffSeed])) } };
+      return;
+    }
+    if (old || !(week >= lg.settings?.playoff_week_start)) return;
+    const rosters = await sbRosters(id);
+    const mine = S.rid[id] ?? rosters.find(r => r.owner_id === S.userId)?.roster_id;
+    if (mine == null) return;
+    LS.leagueData[id] = { myRosterId: mine, playoffTeams: lg.settings.playoff_teams ?? Math.floor(rosters.length / 2),
+      rosterStats: Object.fromEntries(rosters.map(r => [r.roster_id, { wins: r.settings?.wins || 0, fpts: (r.settings?.fpts || 0) + (r.settings?.fpts_decimal || 0) / 100 }])),
+      rosterPlayers: Object.fromEntries(rosters.map(r => [r.roster_id, r.players || []])) };
+  });
+  await lsReadBrackets();
+  await sbOtherWeeks(week);
+  lmDraw();
+  await lsLoadMoney();
+}
+
+// The weeks a round needs besides this one: the first half of a two-week round (its
+// scores), and later rounds' projections when League Summaries is set to use them.
+async function sbOtherWeeks(week) {
+  LS.titleMode = null;   // re-read: it's set on League Summaries
+  const proj = lsTitleMode() === 'proj', want = new Set(), past = [];
+  const on = S.leagues.filter(lg => LS.brackets[lg.league_id]?.data?.length);
+  for (const lg of on) {
+    const d = LS.leagueData[lg.league_id];
+    for (const ws of lsRoundWeeks(lg, d, S.leagueDetails[lg.league_id])) {
+      if (ws.includes(week)) for (const w of ws) if (w < week && !d.poRows?.[w] && lg.source !== 'espn') past.push([lg, d, w]);
+      for (const w of ws) if (w > week) want.add(w);
+    }
+  }
+  await mapLimit(past, 8, async ([lg, d, w]) => {
+    (d.poRows ||= {})[w] = (await api(`/league/${lg.league_id}/matchups/${w}`)).map(m => ({ rid: m.roster_id, pts: m.points || 0 }));
+  });
+  if (!proj) return;
+  S.poProj ||= {};
+  await mapLimit([...want].filter(w => !S.poProj[w]), 3, async w => { S.poProj[w] = await api(`/projections/nfl/regular/${S.season}/${w}`); });
+  for (const lg of on) {
+    const id = lg.league_id, d = LS.leagueData[id], e = LM_ESPN_WEEK[id];
+    if (d.pp) continue;
+    if (lg.source === 'espn') d.rosterPlayers = Object.fromEntries(Object.keys(d.rosterStats).map(t => {
+      const s = e.sideOf(Number(t)); return [t, [...s.line, ...s.bench].map(l => l.pid).filter(Boolean)]; }));
+    d.pp = lsPlayoffPower(d, lsPlayoffWeeks(lg, d, lg).filter(w => w > week && S.poProj[w]), S.poProj,
+      lg.source === 'espn' ? e.scoring : lg.scoring_settings || {},
+      lg.source === 'espn' ? espnRosterPositionsFromSlotCounts(d._espn.settings?.rosterSettings?.lineupSlotCounts) : lg.roster_positions || []);
+  }
+}
+
+// '' until a bracket is under way in a league the filters leave in. Every such league
+// counts, not just the ones with a matchup on the board: a bye still has title odds.
+function sbMoneyHtml() {
+  if (!S.auth || !sbIsNow() || !LS.live || !S.leagueDetails) return '';   // leagueDetails: sbMoneyLoad has started
+  const leagues = lmFiltered(S.leagues.filter(lg => lg.settings?.type !== 3).map(lg => ({ lg }))).map(x => x.lg);
+  const tc = lsTitleChase(leagues);
+  if (!tc.started) return '';
+  const later = { coin: 'Unfinished games at 50/50', active: 'This week live, later rounds 50/50', proj: 'This week live, later rounds projected' }[tc.mode];
+  return `<div class="mnm-tile sb-money">${lsMoneyHtml(leagues, tc)}<div class="mnm-tile-s">${later} · <a href="/?tab=leagues">change</a></div></div>`;
 }
 
 // A Sleeper side's starters (or whole roster, for best ball) priced from Sleeper's
@@ -723,7 +835,7 @@ async function lmLoadNames() {
     try {
       const [users, rosters] = await Promise.all([
         fetch(`${API}/sleeper/league/${lg.league_id}/users`).then(r => r.json()),
-        fetch(`${API}/sleeper/league/${lg.league_id}/rosters`).then(r => r.json()),
+        sbRosters(lg.league_id),
       ]);
       const byUser = {};
       for (const u of users || []) byUser[u.user_id] = shOwnerLabel(...shSleeperUserNames(u)) || null;
@@ -965,11 +1077,14 @@ function lmDraw() {
   if (info) info.textContent = rows.length ? `${lmRec(s.w, s.l, s.t)} projected · as of ${at}` : '';
 
   const tile = (v, l, sub) => `<div class="mnm-tile"><div class="mnm-tile-v">${v}</div><div class="mnm-tile-l">${l}</div>${sub ? `<div class="mnm-tile-s">${sub}</div>` : ''}</div>`;
-  const tiles = `<div class="mnm-tiles">
+  let money = '';   // an extra: it must never take the board down with it
+  try { money = sbMoneyHtml(); } catch (e) { console.warn('[Scoreboard] expected $:', e); }
+  const small = `<div class="mnm-tiles">
       ${tile(lmRec(s.w, s.l, s.t), 'Projected record', `${s.exp.toFixed(1)} expected wins`)}
       ${s.medN ? tile(lmRec(s.medW, s.medL, 0), 'Vs median', `${s.medN} median league${s.medN !== 1 ? 's' : ''} · ${s.medExp.toFixed(1)} expected`) : ''}
       ${s.started ? tile(lmRec(s.upW, s.upL, s.upT), 'Leading right now', 'on the scoreboard') : ''}
     </div>`;
+  const tiles = money ? `<div class="sb-top">${small}${money}</div>` : small;
   const strip = `<div class="lm-strip">${LM_TIERS.map(t => `<div class="lm-strip-cell lm-t-${t.key}"><b>${s.tiers[t.key]}</b><span>${t.label}</span></div>`).join('')}</div>`;
 
   // Favourites ignore the filters ("always at the top") and leave the tier lists.
@@ -989,7 +1104,7 @@ function lmDraw() {
 
   box.innerHTML = `<div class="mnm-card">${bar}${rows.length
     ? tiles + strip + favs + groups
-    : favs + `<div class="mnm-need" style="margin-top:12px">${LM.rows.length ? 'No other matchups fit these filters.' : `No head-to-head matchups for Week ${LM.week}.`}</div>`
+    : (money ? `<div class="sb-top solo">${money}</div>` : '') + favs + `<div class="mnm-need" style="margin-top:12px">${LM.rows.length ? 'No other matchups fit these filters.' : `No head-to-head matchups for Week ${LM.week}.`}</div>`
   }${notes}</div>`;
 }
 

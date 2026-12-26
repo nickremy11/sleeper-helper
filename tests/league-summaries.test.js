@@ -6,7 +6,7 @@ const path = require('path');
 const vm = require('vm');
 
 const pages = path.join(__dirname, '..', 'pages');
-const src = ['shared-core.js', 'shared-utils.js', 'league-engine.js', 'app/league-summaries.js'].map(f => fs.readFileSync(path.join(pages, f), 'utf8')).join('\n');
+const src = ['shared-core.js', 'shared-utils.js', 'league-engine.js', 'playoff-money.js', 'app/league-summaries.js'].map(f => fs.readFileSync(path.join(pages, f), 'utf8')).join('\n');
 const ctx = { console, URLSearchParams, location: { hostname: 'helper.ffhistorian.com' }, window: { addEventListener() {} },
   mapLimit: (xs, n, fn) => Promise.all(xs.map(fn)), S: { leagueDetails: {}, leagues: [] }, LS: { brackets: {} }, rsLeagueCategory: () => 'dynasty' };
 vm.createContext(ctx);

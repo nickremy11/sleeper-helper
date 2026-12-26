@@ -176,6 +176,8 @@ async function fetchLeagueMatchup(league, week = S.week, fresh = false) {
   return { league, bye: lmPlayoffBye(league, myMatchup, week), out: game === 'out', poUnread: inPlayoffs && !game, myMatchup, oppMatchup: oppMatchup || null, scoring: league.scoring_settings || {}, allMatchups: matchups || [] };
 }
 
+// {lgId: the last week read, every team}
+const LM_ESPN_WEEK = {};
 async function fetchEspnLeagueMatchup(league, week = S.week) {
   try {
     const espnId = league.league_id.replace('espn_', '');
@@ -189,16 +191,6 @@ async function fetchEspnLeagueMatchup(league, week = S.week) {
     const mySWID = S.espnSettings?.swid || '';
     const myTeam = espnMyTeam(d.teams, mySWID);
     if (!myTeam) return espnSkip(league, 'could not find your team (SWID mismatch)');
-
-    const matchup = (d.schedule || []).find(m =>
-      m.matchupPeriodId === week &&
-      (m.home?.teamId === myTeam.id || m.away?.teamId === myTeam.id)
-    );
-    if (!matchup) return espnSkip(league, `no Week ${week} matchup on the schedule`);
-
-    const iAmHome  = matchup.home?.teamId === myTeam.id;
-    const oppTeamId = iAmHome ? matchup.away?.teamId : matchup.home?.teamId;
-    const oppTeam  = (d.teams || []).find(t => t.id === oppTeamId);
 
     // Build name → sleeperId lookup from already-loaded S.playerMap
     const byName = {};
@@ -239,18 +231,36 @@ async function fetchEspnLeagueMatchup(league, week = S.week) {
       return { starters, players_points, total, line, bench };
     };
 
-    const my  = parseRoster(myTeam);
-    const opp = parseRoster(oppTeam);
+    // Offence only — miracle.js layers Sleeper's default K/DEF rules on top.
+    const scoring = (typeof crParseEspnScoring === 'function' ? crParseEspnScoring(d.settings)?.scoring : null) || {};
+    const asSide = t => {
+      const x = parseRoster(t);
+      return { starters: x.starters, players: x.starters, players_points: x.players_points, points: x.total, line: x.line, bench: x.bench };
+    };
+    // The whole league's week, for playoff-money.js. Kept even when I have no game.
+    const sideOf = id => { const t = (d.teams || []).find(x => x.id === id); return t ? asSide(t) : null; };
+    LM_ESPN_WEEK[league.league_id] = { league, week: Number(week), scoring, sideOf, myTeamId: myTeam.id, data: d };
+
+    const matchup = (d.schedule || []).find(m =>
+      m.matchupPeriodId === week &&
+      (m.home?.teamId === myTeam.id || m.away?.teamId === myTeam.id)
+    );
+    if (!matchup) return espnSkip(league, `no Week ${week} matchup on the schedule`);
+
+    const iAmHome  = matchup.home?.teamId === myTeam.id;
+    const oppTeamId = iAmHome ? matchup.away?.teamId : matchup.home?.teamId;
+    const oppTeam  = (d.teams || []).find(t => t.id === oppTeamId);
+
     return {
       league,
+      sideOf,
       // ESPN lists a playoff bye as a game with only one team in it.
       bye: !oppTeam && !!matchup.playoffTierType && matchup.playoffTierType !== 'NONE',
       out: lmEspnPlayoffGame(d.schedule, matchup, d.settings) === 'out',
-      myMatchup:  { starters: my.starters,  players: my.starters,  players_points: my.players_points, points: my.total, line: my.line, bench: my.bench },
-      oppMatchup: oppTeam ? { starters: opp.starters, players: opp.starters, players_points: opp.players_points, points: opp.total, line: opp.line, bench: opp.bench } : null,
+      myMatchup:  asSide(myTeam),
+      oppMatchup: oppTeam ? asSide(oppTeam) : null,
       oppName: oppTeam ? shEspnLabel(d, oppTeam) || null : null,
-      // Offence only — miracle.js layers Sleeper's default K/DEF rules on top.
-      scoring: (typeof crParseEspnScoring === 'function' ? crParseEspnScoring(d.settings)?.scoring : null) || {},
+      scoring,
     };
   } catch (e) { return espnSkip(league, e.message || 'request failed'); }
 }
