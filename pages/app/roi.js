@@ -26,6 +26,8 @@ const ROI = {
   sumSort:       null,   // By Season table; null = oldest year first
   showHidden:    false,
   needsOnly:     false,
+  suggest:       {},   // {leagueId: prizes} another leaguemate entered
+  sugId:         null, // whose suggestion is being reviewed
   hideLeft:      localStorage.getItem('roi_hide_left') === '1',
   editId:        null,   // league open in the edit panel
   imp:           null,   // null | {stage:'input', err?} | {stage:'preview', rows, years, match:[]}
@@ -145,13 +147,65 @@ function roiEnsure() {
   if (roiReady()) return Promise.resolve();
   const owner = S.auth.email;
   if (ROI.owner !== owner) {
-    Object.assign(ROI, { owner, loaded: false, loading: null, synced: false, syncedSleeper: false, editId: null, imp: null, status: '', statusErr: false });
+    Object.assign(ROI, { owner, loaded: false, loading: null, synced: false, syncedSleeper: false, editId: null, imp: null, status: '', statusErr: false, suggest: {}, sugId: null });
   }
   return (ROI.loading ||= (async () => {
     const st = await getNflState();
     ROI.cur = Number(st.season) || new Date().getFullYear();
     await roiLoad();
   })().finally(() => { ROI.loading = null; }));
+}
+// Payouts another leaguemate entered, for leagues with none (worker/src/roi-share.js
+// checks both are members). Offered once: accepted it's a copy, dismissed it stays gone.
+async function roiLoadSuggestions() {
+  const owner = ROI.owner;
+  try {
+    const r = await fetch('/api/roi/suggestions', { credentials: 'include' });
+    const j = await r.json();
+    if (!r.ok || ROI.owner !== owner) return;
+    ROI.suggest = j.suggestions || {};
+    if (S.tab === 'roi' && Object.keys(ROI.suggest).length) roiRedrawWhenIdle();
+  } catch {}   // only a convenience: the ledger works without it
+}
+function roiReviewSuggestion(id) {
+  ROI.sugId = id; ROI.editId = null; ROI.imp = null;
+  roiDraw();
+  document.getElementById('roi-sug')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+function roiSuggestHtml() {
+  const l = ROI.leagues[ROI.sugId], p = l && ROI.suggest[l.id];
+  if (!p || roiHasPrizes(l)) return '';
+  return `<div class="roi-panel" id="roi-sug">
+    <h3>Payouts for ${esc(l.name)}</h3>
+    <div class="roi-row">${ROI_PRIZES.filter(([k]) => p[k] > 0).map(([k, label]) => `<span>${label}: <b>${esc(roiMoney(p[k]))}</b></span>`).join('')}</div>
+    <p class="roi-note">Entered by another leaguemate. Using them copies them once — you can edit them afterwards, and later changes on either side don't carry over.</p>
+    <div class="roi-row">
+      <button class="ghost-btn" onclick="roiAcceptSuggestion()">Use these payouts</button>
+      <button class="ghost-btn" onclick="roiDismissSuggestion()">Dismiss — don't suggest again</button>
+      <button class="ghost-btn" onclick="roiReviewSuggestion(null)">Close</button>
+    </div>
+  </div>`;
+}
+function roiAcceptSuggestion() {
+  const l = ROI.leagues[ROI.sugId], p = l && ROI.suggest[l.id];
+  if (!p || roiHasPrizes(l)) return;
+  l.prizes = { ...p };
+  delete ROI.suggest[l.id];
+  ROI.sugId = null;
+  roiSave({ leagues: [l] });
+  if (ROI.syncing) ROI.again = true; else roiSync();
+  roiDraw();
+}
+async function roiDismissSuggestion() {
+  const id = ROI.sugId;
+  if (!id) return;
+  ROI.sugId = null;
+  delete ROI.suggest[id];
+  roiDraw();
+  try {
+    const r = await fetch('/api/roi/dismiss', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ league: id }) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+  } catch (e) { roiSetStatus("Couldn't save that dismissal: " + e.message, true); }
 }
 // Saves run one at a time, in order, so a quick run of edits can't land out of
 // order. Resolves true/false — never rejects; a failure is shown in the status line.
@@ -214,6 +268,7 @@ async function roiSync() {
     ROI.synced  = true;
   }
   if (ROI.again) { ROI.again = false; roiSync(); }   // a prize was edited while this ran
+  else roiLoadSuggestions();
   if (S.tab === 'roi') roiRedrawWhenIdle();
 }
 
@@ -580,10 +635,12 @@ function roiRowHtml(l, ys, years, firstLeft) {
   const pay = roiHasPrizes(l)
     ? '<span class="roi-pay" title="Payouts entered">✓ payouts</span>'
     : roiNeedsPrizes(l) ? `<button class="roi-pay roi-pay-add" onclick="roiOpenEdit('${l.id}', 'p-first')">+ add payouts</button>` : '';
+  const mate = ROI.suggest[l.id] && roiNeedsPrizes(l)
+    ? `<button class="roi-pay roi-pay-mate" onclick="roiReviewSuggestion('${l.id}')">Use payouts entered by another leaguemate</button>` : '';
   return `<tr class="${[l.hidden && 'roi-hid', l.left_league && 'roi-left', firstLeft && 'roi-left-1'].filter(Boolean).join(' ')}">
     <td class="roi-name"><div class="roi-nm"><span class="roi-nm-t" title="${esc(l.name)}">${esc(l.name)}</span><button class="roi-ed" onclick="roiOpenEdit('${l.id}')" title="Rename, buy-in, hide, merge">✎</button>${l.hidden
       ? `<button class="roi-ed" onclick="roiRestore('${l.id}')" title="Put back in the table and totals">↩</button>`
-      : ''}${l.hidden && l.platform ? '' : `<button class="roi-ed roi-del" onclick="roiRemove('${l.id}')" title="${l.platform ? 'Remove from the table and totals' : 'Delete this league'}">✕</button>`}</div><div class="roi-src">${src}${l.hidden ? ' · hidden' : ''}${l.left_league ? ' · left' : ''}<button class="roi-leave" onclick="roiToggleLeft('${l.id}')" title="${l.left_league ? 'I\'m back in this league' : 'I left this league — list it at the bottom, still counted'}">${l.left_league ? 'undo' : 'mark left'}</button>${pay}</div></td>
+      : ''}${l.hidden && l.platform ? '' : `<button class="roi-ed roi-del" onclick="roiRemove('${l.id}')" title="${l.platform ? 'Remove from the table and totals' : 'Delete this league'}">✕</button>`}</div><div class="roi-src">${src}${l.hidden ? ' · hidden' : ''}${l.left_league ? ' · left' : ''}<button class="roi-leave" onclick="roiToggleLeft('${l.id}')" title="${l.left_league ? 'I\'m back in this league' : 'I left this league — list it at the bottom, still counted'}">${l.left_league ? 'undo' : 'mark left'}</button>${pay}</div>${mate}</td>
     <td class="roi-buy">${roiMoney(l.buy_in)}</td>
     ${cells}
     ${roiTotCells(roiTally(Object.values(ys)), 'roi-t-' + l.id)}
@@ -659,7 +716,7 @@ function roiDraw() {
   const busy  = ROI.syncing ? ' disabled title="Waiting for the league sync to finish"' : '';
 
   setC(`<div class="section-head"><h2>ROI Tracker</h2><div class="section-head-line"></div></div>
-    ${roiEditHtml()}${roiImportHtml()}
+    ${roiEditHtml()}${roiSuggestHtml()}${roiImportHtml()}
     <div class="roi-bar">
       <span class="roi-sp"></span>
       ${needsN ? `<button class="roi-pill${ROI.needsOnly ? ' on' : ''}" onclick="roiToggleNeeds()">Needs payouts (${needsN})</button>` : ''}
@@ -748,7 +805,7 @@ function roiAddLeague() {
 // ── edit panel: rename, buy-in, hide, merge, delete ──
 function roiToggleNeeds() { ROI.needsOnly = !ROI.needsOnly; roiDraw(); }
 function roiOpenEdit(id, focus = 'name') {
-  ROI.editId = id; ROI.imp = null;
+  ROI.editId = id; ROI.imp = null; ROI.sugId = null;
   roiDraw();
   const el = document.getElementById(focus === 'name' ? 'roi-e-name' : 'roi-' + focus);
   if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.focus(); el.select(); }

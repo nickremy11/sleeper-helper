@@ -69,6 +69,7 @@ export { DispersalRoom } from './dispersal.js';
 export { EspnCookies } from './espn-cookies.js';
 export { PlatformLeagues } from './platform-leagues.js';
 import { handleAuth, getAuthUser, decryptStoredToken, sealSecret, openSecret, encryptLegacyEspnRows, requireAdmin } from './auth.js';
+import { roiSuggestions, roiDismissSuggestion } from './roi-share.js';
 import { handleDataSite } from './data.js';
 import { handleEliteFFL, syncEliteFFL } from './eliteffl.js';
 import { handleProjections } from './projections.js';
@@ -247,7 +248,7 @@ export default {
       return handleCommishDues(request, env, url);
     }
 
-    if (url.pathname === '/api/roi') {
+    if (url.pathname === '/api/roi' || url.pathname.startsWith('/api/roi/')) {
       return handleRoi(request, env);
     }
 
@@ -1035,6 +1036,18 @@ async function handleRoi(request, env) {
   const user = await getAuthUser(request, env);
   if (!user) return res({ error: 'Not authenticated' }, 401);
   const uid = user.user_id;
+
+  const path = new URL(request.url).pathname;
+  if (path === '/api/roi/suggestions' && request.method === 'GET') {
+    return res({ suggestions: await roiSuggestions(env, uid, ROI_PRIZE_KEYS, openSecret) });
+  }
+  if (path === '/api/roi/dismiss' && request.method === 'POST') {
+    const lid = roiId((await request.json().catch(() => null))?.league);
+    if (!lid) return res({ error: 'Missing league' }, 400);
+    await roiDismissSuggestion(env, uid, lid);
+    return res({ ok: true });
+  }
+  if (path !== '/api/roi') return res({ error: 'Not found' }, 404);
 
   if (request.method === 'GET') {
     const [lg, ss] = await env.DB.batch([

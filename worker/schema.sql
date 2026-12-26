@@ -117,6 +117,7 @@ CREATE TABLE IF NOT EXISTS roi_leagues (
   updated_at INTEGER NOT NULL DEFAULT 0,
   left_league INTEGER NOT NULL DEFAULT 0,  -- 1 = I'm no longer in it; still counted, listed last
   prizes     TEXT,               -- JSON {first, second, third, playoffs, points, seed1, weekly} in dollars; drives auto winnings
+  suggest_off INTEGER NOT NULL DEFAULT 0,  -- 1 = dismissed "use a leaguemate's payouts". One-time: ALTER TABLE roi_leagues ADD COLUMN suggest_off INTEGER NOT NULL DEFAULT 0;
   PRIMARY KEY (user_id, id)
 );
 
