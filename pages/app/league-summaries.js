@@ -197,7 +197,8 @@ async function lsLoadEspnLeague(lg) {
     }
 
     const rec      = myTeam.record?.overall || {};
-    const banked   = (rec.wins || 0) + (rec.losses || 0) + (rec.ties || 0);
+    // ESPN's record can go on counting in the playoffs; banked is regular season only.
+    const banked   = Math.min((rec.wins || 0) + (rec.losses || 0) + (rec.ties || 0), d.settings?.scheduleSettings?.matchupPeriodCount || Infinity);
     const schedule = d.schedule || [];
     const weekly   = {};
     for (let w = 1; w <= banked; w++) {
@@ -264,7 +265,7 @@ async function lsLoadWeekly(lgId, d) {
 }
 
 function lsApplyApTotals(d) {
-  const wks = Object.values(d.weekly || {});
+  const wks = Object.values(d.weekly || {}).filter(g => !g.po);   // the column is the regular season
   d.apWins   = wks.reduce((s, g) => s + g.apW, 0);
   d.apLosses = wks.reduce((s, g) => s + g.apL, 0);
 }
@@ -1143,6 +1144,17 @@ function lsRecapSnapshot() {
   if (dirty) { try { localStorage.setItem(lsRecapKey(), JSON.stringify(store)); } catch (_) {} }
 }
 
+// The outlook to show for week W: that week's snapshot, and for a league whose
+// regular season had already ended, its last one (it doesn't change after that).
+function lsRecapSnaps(leagues, W) {
+  const store = lsRecapStore(), out = { ...(store[W] || {}) };
+  for (const lg of leagues) {
+    const id = lg.league_id, last = lsRegularSeasonWeeks(lg, LS.leagueData[id], S.leagueDetails[id]);
+    if (!out[id] && last < W && store[last]?.[id]) out[id] = store[last][id];
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 function lsRecapNeedsOdds() {
   return S.leagues.some(lg => {
     if (!lsRecapInSeason(lg)) return false;
@@ -1176,7 +1188,7 @@ function lsRecapSet(key, val) {
 
 // cumulative: every scored week ≤ `week`; otherwise just `week`.
 function lsRecapTally(leagues, week, cumulative, snaps) {
-  const t = { n: 0, w: 0, l: 0, t: 0, apW: 0, apL: 0, apT: 0, marg: [],
+  const t = { n: 0, poGames: 0, w: 0, l: 0, t: 0, apW: 0, apL: 0, apT: 0, marg: [],
               po: [0, 0], bye: [0, 0], clinched: [0, 0], clinchedBye: null, last: [0, 0] };
   for (const lg of leagues) {
     const weekly = LS.leagueData[lg.league_id]?.weekly || {};
@@ -1186,6 +1198,7 @@ function lsRecapTally(leagues, week, cumulative, snaps) {
     if (!games.length) continue;
     t.n++;
     for (const g of games) {
+      if (g.po) t.poGames++;
       t.w += g.w; t.l += g.l; t.t += g.t;
       t.apW += g.apW; t.apL += g.apL; t.apT += g.apT;
       if (g.opp != null) t.marg.push(g.pts - g.opp);
@@ -1225,7 +1238,7 @@ function lsRecapCard(wk, cum, { W, scope, oddsNote, titleHtml = '' }) {
   const signed = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1);
   const winPct = t => { const g = t.w + t.l + t.t; return g ? (t.w + t.t / 2) / g : 0; };
 
-  const half = (t, label) => {
+  const half = (t, label, noAllPlay) => {
     if (!t.n) return `<div class="rc-half">
       <div class="rc-half-head">${label}</div>
       <div class="rc-sub">No league in this scope has a scored game this week.</div>
@@ -1244,12 +1257,12 @@ function lsRecapCard(wk, cum, { W, scope, oddsNote, titleHtml = '' }) {
           <div class="rc-big">${rec(t.w, t.l, t.t)}</div>
           ${bar(t.w, t.l, t.t)}
         </div>
-        <div>
+        ${noAllPlay ? '' : `<div>
           <div class="rc-stat-lbl">All-Play</div>
           <div class="rc-mid">${rec(t.apW, t.apL, t.apT)}</div>
           ${bar(t.apW, t.apL, t.apT)}
           <div class="rc-sub">${fmt3(apPct)}</div>
-        </div>
+        </div>`}
         <div>
           <div class="rc-stat-lbl">Avg Margin</div>
           <div class="rc-mid ${mAll > 0 ? 'rc-pos' : mAll < 0 ? 'rc-neg' : ''}">${mAll == null ? '—' : signed(mAll)}</div>
@@ -1278,7 +1291,7 @@ function lsRecapCard(wk, cum, { W, scope, oddsNote, titleHtml = '' }) {
     <div class="rc-scope">${scope} — ${cum.n} league${cum.n === 1 ? '' : 's'}</div>
 
     <div class="rc-halves">
-      ${half(wk, 'The Week')}
+      ${half(wk, 'The Week', wk.poGames > 0)}
       ${half(cum, 'Season to Date')}
     </div>
 
@@ -1301,7 +1314,7 @@ function lsRecapCard(wk, cum, { W, scope, oddsNote, titleHtml = '' }) {
 
 // ── Expected championships (Weekly Recap → Title Chase) ─────────────────────
 // Once a league's bracket is live, my title odds come from walking its
-// winners_bracket (bracketTitleOdds, league-engine.js). Three ways to price a game:
+// winners_bracket (bracketPlaceOdds, league-engine.js). Three ways to price a game:
 //   coin   — every game a coin flip
 //   active — projections for the round being played, coin flips after it
 //   proj   — projections for every round (a team's playoff-week lineup)
@@ -1325,13 +1338,91 @@ function lsSetTitleMode(m) {
 }
 
 // Has this league's bracket started? (Sleeper's `leg` flips ahead of display_week.)
+// The NFL week being played, by the later of Sleeper's two answers. Its post-season
+// counts weeks from 1 again, by which time every fantasy week is over.
+function lsNowWeek() {
+  const st = S.nflState || {};
+  return st.season_type === 'post' ? 19 : Math.max(Number(st.leg) || 0, Number(st.week) || 0);
+}
 function lsPlayoffsOn(lg, d, detail) {
   if (!d || !detail) return false;
-  if (lg.source === 'espn') return (Number(S.nflState?.week) || 0) > lsRegularSeasonWeeks(lg, d, detail);
+  if (lg.source === 'espn') return lsNowWeek() > lsRegularSeasonWeeks(lg, d, detail);
   if (POINTS_ONLY_LEAGUES.has(lg.league_id) || LS_BIG_POOL_LEAGUES.has(lg.league_id)) return false;
   const start = detail.settings?.playoff_week_start;
-  const st = S.nflState || {};
-  return !!start && ['regular', 'post'].includes(st.season_type) && Math.max(Number(st.leg) || 0, Number(st.week) || 0) >= start;
+  return !!start && ['regular', 'post'].includes(S.nflState?.season_type) && lsNowWeek() >= start;
+}
+
+// [[weeks of round 1], [weeks of round 2], …]. ESPN's are matchup periods, which is
+// how its schedule and the regular-season weeks above are numbered.
+function lsRoundWeeks(lg, d, detail) {
+  const ss = lg.source === 'espn' ? (d._espn.settings?.scheduleSettings || {}) : null;
+  return playoffRoundWeeks({ playoffTeams: d.playoffTeams,
+    start: ss ? (ss.matchupPeriodCount ?? 14) + 1 : detail?.settings?.playoff_week_start,
+    roundType: ss ? ((ss.playoffMatchupPeriodLength ?? 1) > 1 ? 2 : 0) : detail?.settings?.playoff_round_type ?? 0 });
+}
+
+// ── Playoff results for the Weekly Recap ────────────────────────────────────
+// `banked` stops at the regular season, so finished playoff rounds are read here,
+// once the bracket says I'm in it. Same rule as the Scoreboard (lmPlayoffGame): title
+// and 3rd place games count; byes and consolation games don't. A two-week round is
+// one game, posted to its second week. Scores stay in `d.poRows`; the results are
+// rebuilt from them whenever the bracket changes.
+async function lsReadPlayoffWeeks() {
+  const now = lsNowWeek(), todo = [];
+  let changed = false;
+  for (const lg of S.leagues) {
+    const d = LS.leagueData[lg.league_id], detail = S.leagueDetails[lg.league_id], b = LS.brackets?.[lg.league_id];
+    if (!d || !b || !lsPlayoffsOn(lg, d, detail) || !bracketRosterIds(b.data).has(Number(d.myRosterId))) continue;
+    const have = d.poRows ||= {};
+    if (lg.source === 'espn') {
+      const reg = lsRegularSeasonWeeks(lg, d, detail);
+      lsRoundWeeks(lg, d, detail).forEach((ws, i) => {
+        const wk = ws[ws.length - 1];
+        const games = d._espn.schedule.filter(m => m.matchupPeriodId === reg + 1 + i && m.home);
+        if (have[wk] || !games.length || games.some(m => m.away && (m.winner || 'UNDECIDED') === 'UNDECIDED')) return;
+        have[wk] = games.flatMap(m => [m.home, m.away].filter(Boolean)
+          .map(t => ({ rid: t.teamId, mid: m.away ? m.home.teamId : null, pts: t.totalPoints || 0 })));
+        for (const w of ws) have[w] ||= [];   // the period's points are already the two weeks together
+        changed = true;
+      });
+      continue;
+    }
+    if (d.poFail && Date.now() - d.poFail < LS_BRACKET_TTL) continue;
+    d.poFail = null;
+    for (const w of lsRoundWeeks(lg, d, detail).flat()) if (w < now && !have[w]) todo.push({ lg, d, w });
+  }
+  await mapLimit(todo, LS_FETCH_LIMIT, async ({ lg, d, w }) => {
+    try {
+      const rows = await apiRetry('/league/' + lg.league_id + '/matchups/' + w);
+      if (!Array.isArray(rows)) throw new Error('no matchups');
+      d.poRows[w] = rows.map(m => ({ rid: m.roster_id, mid: m.matchup_id ?? null, pts: m.points || 0 }));
+    } catch (_) { d.poFail = Date.now(); }
+    changed = true;
+  });
+  return changed;
+}
+
+function lsApplyPlayoffWeeks(lg, d) {
+  const bracket = LS.brackets?.[lg.league_id]?.data;
+  if (!d?.poRows || !bracket) return;
+  const me = d.myRosterId;
+  d.weekly = Object.fromEntries(Object.entries(d.weekly || {}).filter(([, g]) => !g.po));
+  lsRoundWeeks(lg, d, S.leagueDetails[lg.league_id]).forEach((ws, i) => {
+    if (!ws.every(w => d.poRows[w])) return;
+    const pts = {}, mid = {};
+    for (const w of ws) for (const r of d.poRows[w]) { pts[r.rid] = (pts[r.rid] || 0) + r.pts; mid[r.rid] = r.mid; }
+    const rows = Object.keys(pts).map(rid => ({ rid: Number(rid), mid: mid[rid], pts: pts[rid] }));
+    const opp = mid[me] != null && rows.find(r => r.rid !== Number(me) && r.mid === mid[me]);
+    if (!opp || lmPlayoffGame(bracket, Number(me), opp.rid, { round: i + 1 }) === 'out') return;
+    const g = lsWeekResult(rows, Number(me), false);
+    if (!g) return;
+    if (g.t) {   // the league broke the tie; its bracket says how
+      const ids = [Number(me), opp.rid], dec = bracket.find(m => m.w != null && m.r === i + 1 && ids.includes(m.t1) && ids.includes(m.t2));
+      if (dec) { g.t = 0; if (dec.w === ids[0]) g.w = 1; else g.l = 1; }
+    }
+    // All-play ends with the regular season.
+    d.weekly[ws[ws.length - 1]] = { ...g, apW: 0, apL: 0, apT: 0, po: true };
+  });
 }
 
 // For the table: reads what's missing, then redraws once.
@@ -1346,14 +1437,17 @@ async function lsLoadBrackets() {
 // call during a read waits for that one.
 function lsFetchBrackets() {
   if (LS.bracketsLoading) return LS.bracketsLoading;
-  const run = lsReadBrackets().then(changed => {
+  const run = lsReadBrackets().then(async changed => {
+    const scored = await lsReadPlayoffWeeks();
     for (const lg of S.leagues) {
       const d = LS.leagueData[lg.league_id], b = LS.brackets?.[lg.league_id]?.data;
-      if (!d || !b || d.bracket === b) continue;
+      if (!d || !b) continue;
+      if (scored || d.bracket !== b) lsApplyPlayoffWeeks(lg, d);
+      if (d.bracket === b) continue;
       d.bracket = b; changed = true;
       if (d.allPlayoffOdds && lsRegularSeasonOver(lg, d)) lsApplyOdds(d, lsFinalStandings(d));
     }
-    return changed;
+    return changed || scored;
   }).finally(() => { LS.bracketsLoading = null; });
   return (LS.bracketsLoading = run);
 }
@@ -1378,15 +1472,12 @@ async function lsReadBrackets() {
   return true;
 }
 
-// My title odds in one league → {p, alive, made (I'm in the bracket), round} or null (no bracket to read).
+// My title odds in one league → {p, second, third, alive, made (I'm in the bracket), round} or null (no bracket to read).
 function lsTitleOddsFor(lg, mode) {
   const d = LS.leagueData[lg.league_id], detail = S.leagueDetails[lg.league_id];
   const bracket = LS.brackets?.[lg.league_id]?.data;
   if (!d || !bracket || bracketRosterIds(bracket).size < 2 || d.myRosterId == null) return null;
-  const espnSs = lg.source === 'espn' ? (d._espn.settings?.scheduleSettings || {}) : null;
-  const roundWeeks = playoffRoundWeeks({ playoffTeams: d.playoffTeams,
-    start: espnSs ? (espnSs.matchupPeriodCount ?? 14) + 1 : detail?.settings?.playoff_week_start,
-    roundType: espnSs ? ((espnSs.playoffMatchupPeriodLength ?? 1) > 1 ? 2 : 0) : detail?.settings?.playoff_round_type ?? 0 });
+  const roundWeeks = lsRoundWeeks(lg, d, detail);
   const active = bracketActiveRound(bracket);
   const rate = (rid, round) => {
     const rows = d.pp?.rows, wk = d.pp?.weeks;
@@ -1413,12 +1504,12 @@ function lsTitleOddsFor(lg, mode) {
     .map(([rid]) => Number(rid));
   const byRecord = recordOrder.slice(0, d.playoffTeams);
   const seeds = LS.brackets[lg.league_id].seeds || ((!lg.source || lg.source === 'sleeper') && sleeperBracketSeeds(bracket)) || byRecord;
-  const odds = bracketTitleOdds(bracket, pWin, seeds);
-  if (!odds) return null;
-  const p = odds[d.myRosterId] || 0;
+  const places = bracketPlaceOdds(bracket, pWin, seeds);
+  if (!places) return null;
+  const [p, second, third] = ['first', 'second', 'third'].map(k => places[k][d.myRosterId] || 0);
   const inIds = bracketRosterIds(bracket);
   const made = p > 0 || inIds.has(Number(d.myRosterId));
-  return { p, alive: p > 0, made, round: active, seed: lsMySeed(lg, d, seeds, recordOrder, inIds, made) };
+  return { p, second, third, alive: p > 0, made, round: active, seed: lsMySeed(lg, d, seeds, recordOrder, inIds, made) };
 }
 
 // My seed for the Title Chase seed chart. In the bracket: where the bracket puts
@@ -1451,7 +1542,7 @@ function lsCurrentSeed(lg, d) {
 
 function lsTitleChase(leagues) {
   const mode = lsTitleMode();
-  const out = { mode, total: 0, alive: 0, of: 0, seeds: [], missed: 0, notStarted: 0, noPlayoffs: 0, unread: 0, started: 0, loading: false };
+  const out = { mode, total: 0, alive: 0, of: 0, seeds: [], missed: 0, notStarted: 0, noPlayoffs: 0, unread: 0, started: 0, loading: false, odds: {} };
   for (const lg of leagues) {
     const d = LS.leagueData[lg.league_id];
     const detail = S.leagueDetails[lg.league_id];
@@ -1469,12 +1560,122 @@ function lsTitleChase(leagues) {
     if (!LS.brackets?.[lg.league_id]) { out.loading = true; continue; }
     const r = lsTitleOddsFor(lg, mode);
     if (!r) { out.unread++; continue; }
+    out.odds[lg.league_id] = r;
     if (r.seed) out.seeds.push({ seed: r.seed, kind: !r.made ? 'out' : r.alive ? 'alive' : 'lost', name: lg.name || 'Unnamed' });
     if (!r.made) { out.missed++; continue; }
     out.of++; out.total += r.p;
     if (r.alive) out.alive++;
   }
   return out;
+}
+
+// ── Expected winnings (under Expected Titles) ───────────────────────────────
+// This season's money: won so far + expected from the places still to be decided,
+// priced with the prizes entered in the ROI Tracker. Won so far is the ledger's own
+// figure (roiWon: a typed amount, else the prizes earned), with the season's facts
+// (made the playoffs, weekly highs…) read fresh when the ledger hasn't synced them.
+// Read-only: nothing is written to the ledger here.
+const lsMoneyKey = (lgId, l) => lgId + JSON.stringify(roiPrizeOf(l));
+
+// The ledger row for a league → {l, s} or null. By this season's platform id; MFL and
+// Yahoo aren't synced to the ledger, so those go by a hand-added row's exact name.
+function lsRoiRow(lg) {
+  const row = Object.values(ROI.seasons).find(s => s.ext_id === lg.league_id && Number(s.season) === ROI.cur);
+  const l = row ? ROI.leagues[row.league_id]
+    : ['mfl', 'yahoo'].includes(lg.source) && Object.values(ROI.leagues).find(x => !x.platform && roiNorm(x.name) === roiNorm(lg.name));
+  if (!l) return null;
+  const s = row || ROI.seasons[roiKey(l.id, ROI.cur)] || { league_id: l.id };
+  const facts = LS.roiFacts?.[lsMoneyKey(lg.league_id, l)];
+  return { l, s: facts ? { ...s, auto_facts: facts } : s };
+}
+
+// Prizes other than the places need the season's facts; true when the ledger's are behind.
+function lsNeedsFacts(l, s) {
+  const p = roiPrizeOf(l), f = s.auto_facts;
+  if (!['playoffs', 'seed1', 'seed2', 'points', 'weekly', 'survivor'].some(k => p[k] > 0) || f?.done) return false;
+  return f?.po == null || (p.weekly > 0 && f.w == null) || (p.survivor > 0 && f.sv == null);
+}
+
+// The leagues whose facts still have to be read (each is tried once a page load).
+function lsMoneyTodo() {
+  return S.leagues.flatMap(lg => {
+    const hit = lsRoiRow(lg);
+    if (!hit || hit.l.hidden || hit.s.winnings != null || !lsNeedsFacts(hit.l, hit.s)) return [];
+    const key = lsMoneyKey(lg.league_id, hit.l);
+    return key in (LS.roiFacts ||= {}) ? [] : [{ lg, key, ...hit }];
+  });
+}
+
+// Runs after every draw, so it must do nothing (and not mark itself loading) when
+// there is nothing to read; otherwise it ends in a redraw.
+async function lsLoadMoney() {
+  if (!S.auth || LS.moneyLoading || (LS.moneyErr && Date.now() - LS.moneyErr < 60000)) return;
+  if (roiReady() && !lsMoneyTodo().length) return;
+  LS.moneyLoading = true;
+  try {
+    await roiEnsure();
+    LS.moneyErr = 0;
+    await mapLimit(lsMoneyTodo(), LS_FETCH_LIMIT, async ({ lg, key, l, s }) => {
+      let f = null;   // null = tried and couldn't be read
+      try {
+        const id = S.leagueDetails[lg.league_id]?._espnId;
+        f = lg.source === 'espn'
+          ? roiEspnFacts(await roiEspnRead(id, ROI.cur, true), S.espnSettings?.swid, ROI.cur, ROI.cur, roiPrizeOf(l))
+          : await roiSleeperFacts(S.leagueDetails[lg.league_id], s.auto_facts, roiPrizeOf(l));
+      } catch (_) {}
+      LS.roiFacts[key] = f;
+    });
+  } catch (_) { LS.moneyErr = Date.now(); }
+  LS.moneyLoading = false;
+  if (S.tab === 'leagues') lsDrawTable();
+}
+
+// → {won, proj, missing (in the bracket, no payouts entered), unpriced (payouts entered,
+// places can't be projected), unread, any, rows}
+function lsMoney(leagues, odds) {
+  const out = { won: 0, proj: 0, missing: 0, unpriced: 0, unread: 0, rows: [],
+    any: Object.values(ROI.leagues).some(roiHasPrizes) || Object.values(ROI.seasons).some(s => Number(s.season) === ROI.cur && s.winnings != null) };
+  for (const lg of leagues) {
+    const hit = lsRoiRow(lg), r = odds[lg.league_id];
+    if (hit?.l.hidden) continue;   // hidden = out of every ledger total
+    const p = roiPrizeOf(hit?.l), priced = roiHasPrizes(hit?.l), typed = hit?.s.winnings;
+    const places = r ? [[r.p, p.first], [r.second, p.second], [r.third, p.third]] : [];
+    const settled = places.every(([q]) => q < 1e-9 || q > 1 - 1e-9);
+    if (!priced && (typed == null || !settled)) {
+      if (r?.made && hit?.l.buy_in !== 0) out.missing++;   // a $0 buy-in league pays nothing
+    }
+    if (!priced && typed == null) continue;
+    let won = roiWon(hit.s), proj = 0;
+    if (priced && typed == null && LS.roiFacts?.[lsMoneyKey(lg.league_id, hit.l)] === null) out.unread++;
+    if (roiFinish(hit.s) == null) {   // a known finish is already in roiWon
+      const pay = places.reduce((t, [q, amt]) => t + q * (amt || 0), 0);
+      if (!settled) proj = pay;
+      else if (typed == null) won += pay;   // decided, but the league hasn't closed yet
+      if (!r && (p.first > 0 || p.second > 0 || p.third > 0)) out.unpriced++;
+    }
+    out.won += won; out.proj += proj;
+    if (won || proj) out.rows.push({ name: lg.name || 'Unnamed', won, proj });
+  }
+  out.rows.sort((a, b) => b.won + b.proj - a.won - a.proj);
+  return out;
+}
+
+function lsMoneyHtml(leagues, tc) {
+  const link = txt => `<a class="rc-link" data-tab="roi" href="/?tab=roi">${txt}</a>`;
+  const wrap = body => `<div class="rc-money"><div class="rc-stat-lbl">Expected $$$</div>${body}</div>`;
+  if (!S.auth) return wrap(`<div class="rc-sub">Sign in, then ${link('enter payouts per league in the ROI Tracker')}</div>`);
+  if (LS.moneyErr) return wrap(`<div class="rc-sub">Couldn't read your ${link('ROI Tracker')}</div>`);
+  if (!roiReady() || LS.moneyLoading || tc.loading) return wrap('<div class="rc-sub">Adding up your payouts…</div>');
+  const m = lsMoney(leagues, tc.odds);
+  if (!m.any) return wrap(`<div class="rc-sub">${link('Go to the ROI Tracker to enter payouts per league')}</div>`);
+  const $ = n => roiMoney(Math.round(n)), won = Math.round(m.won), proj = Math.round(m.proj);
+  const n = (k, txt) => `${k} league${k === 1 ? '' : 's'} ${txt}`;
+  const tip = m.rows.map(r => `${r.name}: ${[r.won ? $(r.won) + ' won' : '', r.proj ? $(r.proj) + ' projected' : ''].filter(Boolean).join(' + ')}`).join('\n');
+  const gaps = [m.unpriced && n(m.unpriced, "can't be projected"),
+    m.unread && n(m.unread, "couldn't be read for prizes already won")].filter(Boolean);
+  return wrap(`<div class="rc-big" title="${esc(tip)}">${$(won + proj)}</div>
+    <div class="rc-sub">${$(won)} already won + ${$(proj)} projected${m.missing ? ' + ' + link(n(m.missing, 'without payouts entered')) : ` · ${link('payouts')}`}</div>
+    ${gaps.length ? `<div class="rc-sub">${gaps.join(' · ')}</div>` : ''}`);
 }
 
 // Seed distribution: one bar per seed, stacked green (still alive) → yellow
@@ -1505,7 +1706,7 @@ function lsSeedChartHtml(list) {
   return `<div class="rc-seed-chart">${cols}</div><div class="rc-seed-key">${key}</div>`;
 }
 
-function lsTitleHtml(tc) {
+function lsTitleHtml(tc, leagues) {
   if (!tc.started) {
     // Regular season: just the seed chart, from today's standings.
     if (!tc.seeds.length) return '';
@@ -1521,6 +1722,7 @@ function lsTitleHtml(tc) {
           <div class="rc-stat-lbl">Expected Titles</div>
           <div class="rc-big">${tc.total.toFixed(2)}</div>
           <div class="rc-sub">${tc.of ? `across ${tc.of} bracket${tc.of === 1 ? '' : 's'} you made` : 'no bracket you made yet'}</div>
+          ${lsMoneyHtml(leagues, tc)}
         </div>
         <div>
           <div class="rc-stat-lbl">Still Alive</div>
@@ -1536,7 +1738,9 @@ function lsTitleHtml(tc) {
   const split = [[tc.of, 'in the bracket'], [tc.missed, 'missed the playoffs'], [tc.notStarted, 'not started yet (seeded by today\'s standings)'],
     [tc.noPlayoffs, 'with no playoffs'], [tc.unread, 'unreadable, not counted']]
     .filter(([n]) => n).map(([n, l]) => `${n} ${l}`).join(' · ');
-  const notes = tc.loading ? '' : `Your leagues: ${split}.`;
+  const failed = leagues.filter(lg => LS.leagueData[lg.league_id]?.poFail).length;
+  const notes = (tc.loading ? '' : `Your leagues: ${split}.`)
+    + (failed ? ` Playoff scores couldn't be read in ${failed} league${failed === 1 ? '' : 's'}, so the recap above is short those games.` : '');
   return `<div class="rc-rule">Title Chase</div>
     ${body}
     <div class="rc-controls" style="margin-top:8px;">${pills}</div>
@@ -1566,7 +1770,7 @@ function lsRecapHtml() {
   const scopeParts = LEAGUE_SCOPE_FILTERS.map(f => LS.recap[f.key] === 'all' ? null : f.opts.find(o => o[0] === LS.recap[f.key])[1]).filter(Boolean);
   const scope   = scopeParts.length ? scopeParts.join(' · ') : 'Every league';
   const leagues = pool.filter(lsRecapMatches);
-  const snaps   = lsRecapStore()[W] || null;
+  const snaps   = lsRecapSnaps(leagues, W);
 
   let oddsNote = '';
   if (!snaps || !Object.values(snaps).some(s => s.po != null)) {
@@ -1581,7 +1785,8 @@ function lsRecapHtml() {
 
   // Title odds only once a bracket is live; reading the brackets kicks itself off.
   const tc = lsTitleChase(leagues);
-  const titleHtml = lsTitleHtml(tc);
+  const titleHtml = lsTitleHtml(tc, leagues);
+  if (S.tab === 'leagues' && tc.started) lsLoadMoney();
   if (S.tab === 'leagues' && S.leagues.some(lg => lsPlayoffsOn(lg, LS.leagueData[lg.league_id], S.leagueDetails[lg.league_id]))) lsLoadBrackets();
 
   const weekly = lsRecapTally(leagues, W, false, snaps);

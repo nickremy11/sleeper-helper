@@ -796,6 +796,8 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 .rc-seed-lbl { text-align: center; font-family: var(--font-body), serif; font-size: 0.66rem; color: var(--brown-light); margin-top: 3px; line-height: 1; }
 .rc-seed-key { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 6px; font-family: var(--font-body), serif; font-size: 0.7rem; color: var(--brown-mid); }
 .rc-seed-solo { max-width: 560px; }
+.rc-money { margin-top: 14px; }
+.rc-link { color: var(--brown-dark); text-decoration: underline; }
 .rc-seed-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: 0; }
 @media (max-width: 860px) { .rc-halves { grid-template-columns: 1fr; gap: 14px; } .rc-row4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* Filter pills as programme buttons (also Scout's and Live Matchups'). */
@@ -964,6 +966,8 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 .roi-hid td { opacity: 0.45; }
 .roi-left .roi-nm-t { color: var(--brown-light); font-weight: 400; }
 .roi-table tr.roi-left-1 td { border-top: 3px solid var(--gold); }
+.roi-pay { display: inline-block; margin-left: 8px; padding: 0 7px; border: 1px solid var(--c-green); border-radius: 8px; background: none; color: var(--c-green); font-family: var(--font-body), serif; font-size: 0.66rem; font-style: normal; line-height: 1.5; }
+.roi-pay-add { border: 1px dashed var(--brown-light); color: var(--brown-light); cursor: pointer; }
 .roi-leave { visibility: hidden; background: none; border: none; padding: 0; margin-left: 8px; font: inherit; font-style: normal; text-decoration: underline; color: var(--card-gold); cursor: pointer; }
 .roi-table tr:hover .roi-leave { visibility: visible; }
 @media (hover: none) { .roi-leave { visibility: visible; } }
@@ -1117,7 +1121,7 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 <script src="/shared-auth.js?v=20261212"></script>
 <script src="/shared-core.js?v=20261209"></script>
 <script src="/shared-utils.js?v=20261223"></script>
-<script src="/league-engine.js?v=20261222a"></script>
+<script src="/league-engine.js?v=20261225"></script>
 <script src="/waiver-claims.js?v=20261223"></script>
 <script src="/miracle.js?v=20261117"></script>
 <script src="/matchup-tracker.js?v=20261223a"></script>
@@ -1132,11 +1136,11 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 <script src="/app/ir-swap.js?v=20261216d"></script>
 <script src="/app/lineups.js?v=20261222a"></script>
 <script src="/app/ranks-grid.js?v=20261216f"></script>
-<script src="/app/roi.js?v=20261221b"></script>
+<script src="/app/roi.js?v=20261225b"></script>
 <script src="/app/guide.js?v=20261223c"></script>
 <script src="/app/drafts.js?v=20261209"></script>
 <script src="/app/rostership.js?v=20261125"></script>
-<script src="/app/league-summaries.js?v=20261222"></script>
+<script src="/app/league-summaries.js?v=20261225"></script>
 <script src="/app/trade-partners.js?v=20261216"></script>
 <script src="/app/scout.js?v=20261216"></script>
 <script src="/app/madden.js?v=20261209"></script>

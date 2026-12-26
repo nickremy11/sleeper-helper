@@ -738,11 +738,18 @@ function bracketActiveRound(bracket) {
 // that round). Decided games are certain; later games take the winners (and,
 // via {l: m}, losers) of the games feeding them, weighted by how likely each is.
 // → {rid: p} (eliminated teams absent), or null with no usable bracket.
+function bracketTitleOdds(bracket, pWin, seeds) {
+  return bracketPlaceOdds(bracket, pWin, seeds)?.first || null;
+}
+
+// The same walk, for every paying place → {first, second, third}, each {rid: p}.
+// Third is the 3rd place game (`p: 3`); where the bracket doesn't list one, or lists
+// it with no teams and no links, it's the two semi-final losers playing each other.
 //
 // A RE-SEEDING league (Sleeper playoff_seed_type 1) publishes no links into the
 // next round — who plays whom depends on who's left — so those go through
-// reseedTitleOdds, which needs `seeds` (roster ids, best first).
-function bracketTitleOdds(bracket, pWin, seeds) {
+// reseedPlaceOdds, which needs `seeds` (roster ids, best first).
+function bracketPlaceOdds(bracket, pWin, seeds) {
   const ms = (bracket || []).filter(m => m && m.r != null && m.m != null);
   if (!ms.length) return null;
   const byId = new Map(ms.map(m => [m.m, m]));
@@ -754,6 +761,16 @@ function bracketTitleOdds(bracket, pWin, seeds) {
     const o = out(from[k]);
     return o ? o[k] : null;
   };
+  const play = (A, B, r) => {
+    const w = {}, l = {};
+    for (const [a, pa] of Object.entries(A)) for (const [b, pb] of Object.entries(B)) {
+      if (a === b) continue;
+      const pr = pa * pb, p = pWin(Number(a), Number(b), r);
+      w[a] = (w[a] || 0) + pr * p;       l[b] = (l[b] || 0) + pr * p;
+      w[b] = (w[b] || 0) + pr * (1 - p); l[a] = (l[a] || 0) + pr * (1 - p);
+    }
+    return { w, l };
+  };
   function outcome(id) {
     if (memo.has(id)) return memo.get(id);
     const m = byId.get(id);
@@ -762,44 +779,58 @@ function bracketTitleOdds(bracket, pWin, seeds) {
       if (m.w != null && m.l != null) res = { w: { [Number(m.w)]: 1 }, l: { [Number(m.l)]: 1 } };
       else {
         const A = slot(m.t1, m.t1_from, outcome), B = slot(m.t2, m.t2_from, outcome);
-        if (A && B) {
-          const w = {}, l = {};
-          for (const [a, pa] of Object.entries(A)) for (const [b, pb] of Object.entries(B)) {
-            if (a === b) continue;
-            const pr = pa * pb, p = pWin(Number(a), Number(b), m.r);
-            w[a] = (w[a] || 0) + pr * p;       l[b] = (l[b] || 0) + pr * p;
-            w[b] = (w[b] || 0) + pr * (1 - p); l[a] = (l[a] || 0) + pr * (1 - p);
-          }
-          res = { w, l };
-        }
+        if (A && B) res = play(A, B, m.r);
       }
     }
     memo.set(id, res);
     return res;
   }
   const finals = ms.filter(m => m.p === 1);
-  const linked = finals.length === 1 ? outcome(finals[0].m)?.w : null;
-  return linked || reseedTitleOdds(ms, pWin, seeds);
+  const final = finals.length === 1 ? finals[0] : null;
+  const top = final && outcome(final.m);
+  if (!top) return reseedPlaceOdds(ms, pWin, seeds);
+  const thirds = ms.filter(m => m.p === 3);
+  let third = thirds.length === 1 ? outcome(thirds[0].m)?.w : null;
+  if (!third) {
+    const semi = (team, from) => byId.get(from?.w) || (team != null && ms.find(m => m.r === final.r - 1 && Number(m.w) === Number(team)));
+    const [a, b] = [semi(final.t1, final.t1_from), semi(final.t2, final.t2_from)].map(m => m && outcome(m.m)?.l);
+    third = a && b ? play(a, b, final.r).w : a || b || {};
+  }
+  return { first: top.w, second: top.l, third };
 }
 
-// Title odds by following who is left: each round plays the games already set
-// between two surviving teams, and once none are, pairs best seed v worst.
-function reseedTitleOdds(ms, pWin, seeds) {
+// Place odds by following who is left: each round plays the games already set
+// between two surviving teams, and once none are, pairs best seed v worst. A state
+// is "who's left|who lost the last round" — the semi losers meet for 3rd.
+function reseedPlaceOdds(ms, pWin, seeds) {
   if (!seeds?.length) return null;
   const order = seeds.map(Number);
   const teams = [...new Set([...bracketRosterIds(ms), ...order])];
   const rank = id => { const i = order.indexOf(id); return i < 0 ? order.length : i; };
-  let states = new Map([[teams.sort((a, b) => rank(a) - rank(b)).join(), 1]]);
-  for (let r = 1; r <= 6 && [...states.keys()].some(k => k.includes(',')); r++) {
+  const ids = str => (str ? str.split(',').map(Number) : []);
+  let states = new Map([[teams.sort((a, b) => rank(a) - rank(b)).join() + '|', 1]]);
+  const out = { first: {}, second: {}, third: {} };
+  const add = (place, id, q) => { if (id != null && q > 0) out[place][id] = (out[place][id] || 0) + q; };
+  for (let r = 1; r <= 6 && states.size; r++) {
     const next = new Map();
     for (const [key, prob] of states) {
-      const left = key.split(',').map(Number);
-      if (left.length === 1) { next.set(key, (next.get(key) || 0) + prob); continue; }
+      const [left, semis] = key.split('|').map(ids);
       let games = ms.filter(m => m.r === r && left.includes(Number(m.t1)) && left.includes(Number(m.t2)))
         .map(m => ({ a: Number(m.t1), b: Number(m.t2), w: m.w != null ? Number(m.w) : null }));
       if (!games.length) {
         if (r === 1) return null;
         games = Array.from({ length: left.length >> 1 }, (_, i) => ({ a: left[i], b: left[left.length - 1 - i], w: null }));
+      }
+      if (left.length === 2) {
+        const [{ a, b, w }] = games, p = w != null ? (w === a ? 1 : 0) : pWin(a, b, r);
+        add('first', a, prob * p);  add('first', b, prob * (1 - p));
+        add('second', b, prob * p); add('second', a, prob * (1 - p));
+        const [x, y] = semis;
+        if (y == null) { add('third', x, prob); continue; }
+        const g = ms.find(m => m.w != null && m.r === r && semis.includes(Number(m.t1)) && semis.includes(Number(m.t2)));
+        const q = g ? (Number(g.w) === x ? 1 : 0) : pWin(x, y, r);
+        add('third', x, prob * q); add('third', y, prob * (1 - q));
+        continue;
       }
       let outs = [[new Set(), prob]];   // [losers, probability]
       for (const g of games) {
@@ -807,15 +838,14 @@ function reseedTitleOdds(ms, pWin, seeds) {
         outs = outs.flatMap(([lost, q]) => [[new Set([...lost, g.b]), q * p], [new Set([...lost, g.a]), q * (1 - p)]]).filter(o => o[1] > 0);
       }
       for (const [lost, q] of outs) {
-        const k = left.filter(t => !lost.has(t)).join();
+        const l = left.filter(t => !lost.has(t));
+        const k = l.join() + '|' + (l.length === 2 ? [...lost].sort((a, b) => a - b).join() : '');
         next.set(k, (next.get(k) || 0) + q);
       }
     }
     states = next;
   }
-  const out = {};
-  for (const [k, q] of states) { if (k.includes(',')) return null; out[k] = q; }
-  return out;
+  return states.size ? null : out;
 }
 
 // Seeds (best first) read off where Sleeper puts each team in the bracket, which
@@ -859,7 +889,7 @@ function playoffRoundWeeks({ start, playoffTeams, roundType = 0 }) {
 // season schedule: title-path games are playoffTierType WINNERS_BRACKET, a bye is
 // one with no away team, and a later round appears only once it's set — so the
 // rounds still to come are linked here for a fixed bracket (1 v 8/4 v 5 halves),
-// or left open for reseedTitleOdds when the league re-seeds.
+// or left open for reseedPlaceOdds when the league re-seeds.
 // seedOf: {teamId: playoffSeed}.
 function espnWinnersBracket({ schedule, regWeeks, playoffTeams, seedOf = {}, reseed = false }) {
   const W = (schedule || []).filter(g => g.playoffTierType === 'WINNERS_BRACKET' && g.matchupPeriodId > regWeeks && g.home)
@@ -890,6 +920,7 @@ function espnWinnersBracket({ schedule, regWeeks, playoffTeams, seedOf = {}, res
     const best = Math.min(...[g.home.teamId, g.away?.teamId].filter(x => x != null).map(t => seeds.indexOf(t)));
     slots[best] = g.away ? { row: real(g, 1) } : { team: g.home.teamId };
   }
+  let semis = rounds === 2 ? slots.map(x => x?.row).filter(Boolean) : [];
   const from = s => (s?.team != null ? { t: s.team } : s?.row ? { t: s.row.w, f: { w: s.row.m } } : { t: null });
   for (let r = 2; r <= rounds; r++) {
     const set = W.filter(g => g.matchupPeriodId === regWeeks + r && g.away);
@@ -908,7 +939,19 @@ function espnWinnersBracket({ schedule, regWeeks, playoffTeams, seedOf = {}, res
         next.push({ row: add(row) });
       }
     }
+    if (r === rounds - 1) semis = next.map(x => x.row);
     slots = next;
+  }
+  // ESPN files the 3rd place game with the consolation games; it's the one between
+  // the two semi-final losers.
+  if (semis.length === 2) {
+    const [a, b] = semis.map(x => x.l);
+    const g = a != null && b != null && (schedule || []).find(x => x.matchupPeriodId === regWeeks + rounds && x.home && x.away
+      && [a, b].includes(x.home.teamId) && [a, b].includes(x.away.teamId));
+    const w = g?.winner === 'HOME' ? g.home.teamId : g?.winner === 'AWAY' ? g.away.teamId : null;
+    const row = add({ r: rounds, t1: a, t2: b, w, l: w == null ? null : w === a ? b : a });
+    row.p = 3;
+    if (!reseed) Object.assign(row, { t1_from: { l: semis[0].m }, t2_from: { l: semis[1].m } });
   }
   return { bracket: rows, seeds };
 }

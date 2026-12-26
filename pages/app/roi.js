@@ -25,6 +25,7 @@ const ROI = {
   sort:          { key: 'buyin', rev: false },
   sumSort:       null,   // By Season table; null = oldest year first
   showHidden:    false,
+  needsOnly:     false,
   hideLeft:      localStorage.getItem('roi_hide_left') === '1',
   editId:        null,   // league open in the edit panel
   imp:           null,   // null | {stage:'input', err?} | {stage:'preview', rows, years, match:[]}
@@ -136,6 +137,21 @@ async function roiLoad() {
   for (const l of d.leagues || []) ROI.leagues[l.id] = { ...l, hidden: !!l.hidden, left_league: !!l.left_league, prizes: roiJson(l.prizes) || {} };
   for (const s of d.seasons || []) ROI.seasons[roiKey(s.league_id, s.season)] = { ...s, auto_facts: roiJson(s.auto_facts) };
   ROI.loaded = true;
+}
+const roiReady = () => ROI.loaded && ROI.owner === S.auth?.email;
+// The signed-in account's ledger, read once. League Summaries needs it too, so
+// callers share one read: a second one landing late would undo an edit.
+function roiEnsure() {
+  if (roiReady()) return Promise.resolve();
+  const owner = S.auth.email;
+  if (ROI.owner !== owner) {
+    Object.assign(ROI, { owner, loaded: false, loading: null, synced: false, syncedSleeper: false, editId: null, imp: null, status: '', statusErr: false });
+  }
+  return (ROI.loading ||= (async () => {
+    const st = await getNflState();
+    ROI.cur = Number(st.season) || new Date().getFullYear();
+    await roiLoad();
+  })().finally(() => { ROI.loading = null; }));
 }
 // Saves run one at a time, in order, so a quick run of edits can't land out of
 // order. Resolves true/false — never rejects; a failure is shown in the status line.
@@ -437,16 +453,9 @@ async function renderRoi() {
     setC(head + '<div class="empty-state"><p>Sign in to track dues, winnings and finishes — your ledger is saved to your account.</p></div>');
     return;
   }
-  if (ROI.owner !== S.auth.email) {
-    Object.assign(ROI, { owner: S.auth.email, loaded: false, synced: false, syncedSleeper: false, editId: null, imp: null, status: '', statusErr: false });
-  }
-  if (!ROI.loaded) {
+  if (!roiReady()) {
     setC(head + loading('Loading your ledger…'));
-    try {
-      const st = await getNflState();
-      ROI.cur = Number(st.season) || new Date().getFullYear();
-      await roiLoad();
-    } catch (e) { setC(head + errHtml(e)); return; }
+    try { await roiEnsure(); } catch (e) { setC(head + errHtml(e)); return; }
     if (S.tab !== 'roi') return;
   }
   if (!ROI.syncing && (!ROI.synced || (S.userId && !ROI.syncedSleeper))) roiSync();
@@ -472,10 +481,12 @@ function roiYears(by, leagues) {
   for (let y = lo; y <= hi; y++) out.push(y);
   return out;
 }
+// Still waiting for payouts. Hidden and left leagues aren't on the to-do list.
+const roiNeedsPrizes = l => !l.hidden && !l.left_league && !roiHasPrizes(l);
 // Leagues I've left always list last (whatever the sort), and can be tucked away.
 // Either way they still count — only `hidden` leaves the totals.
 function roiShownLeagues(by) {
-  const ls     = roiSorted(by, Object.values(ROI.leagues).filter(l => (ROI.showHidden || !l.hidden) && !(ROI.hideLeft && l.left_league)));
+  const ls     = roiSorted(by, Object.values(ROI.leagues).filter(l => (ROI.showHidden || !l.hidden) && !(ROI.hideLeft && l.left_league) && !(ROI.needsOnly && !roiNeedsPrizes(l))));
   return [...ls.filter(l => !l.left_league), ...ls.filter(l => l.left_league)];
 }
 // A column's first click sorts its natural way (names A→Z, best finish first,
@@ -566,10 +577,13 @@ function roiRowHtml(l, ys, years, firstLeft) {
     if (!s) return `<td colspan="3" class="roi-off roi-ys"><button class="roi-add" onclick="roiAddSeason('${l.id}',${y})" title="I was in this league in ${y}">+ ${y}</button></td>`;
     return ROI_FIELDS.map((f, i) => `<td class="${f === 'finish' ? 'roi-cf' : 'roi-c'}${i === 0 ? ' roi-ys' : ''}">${roiInputHtml(l, s, f)}</td>`).join('');
   }).join('');
+  const pay = roiHasPrizes(l)
+    ? '<span class="roi-pay" title="Payouts entered">✓ payouts</span>'
+    : roiNeedsPrizes(l) ? `<button class="roi-pay roi-pay-add" onclick="roiOpenEdit('${l.id}', 'p-first')">+ add payouts</button>` : '';
   return `<tr class="${[l.hidden && 'roi-hid', l.left_league && 'roi-left', firstLeft && 'roi-left-1'].filter(Boolean).join(' ')}">
     <td class="roi-name"><div class="roi-nm"><span class="roi-nm-t" title="${esc(l.name)}">${esc(l.name)}</span><button class="roi-ed" onclick="roiOpenEdit('${l.id}')" title="Rename, buy-in, hide, merge">✎</button>${l.hidden
       ? `<button class="roi-ed" onclick="roiRestore('${l.id}')" title="Put back in the table and totals">↩</button>`
-      : ''}${l.hidden && l.platform ? '' : `<button class="roi-ed roi-del" onclick="roiRemove('${l.id}')" title="${l.platform ? 'Remove from the table and totals' : 'Delete this league'}">✕</button>`}</div><div class="roi-src">${src}${l.hidden ? ' · hidden' : ''}${l.left_league ? ' · left' : ''}<button class="roi-leave" onclick="roiToggleLeft('${l.id}')" title="${l.left_league ? 'I\'m back in this league' : 'I left this league — list it at the bottom, still counted'}">${l.left_league ? 'undo' : 'mark left'}</button></div></td>
+      : ''}${l.hidden && l.platform ? '' : `<button class="roi-ed roi-del" onclick="roiRemove('${l.id}')" title="${l.platform ? 'Remove from the table and totals' : 'Delete this league'}">✕</button>`}</div><div class="roi-src">${src}${l.hidden ? ' · hidden' : ''}${l.left_league ? ' · left' : ''}<button class="roi-leave" onclick="roiToggleLeft('${l.id}')" title="${l.left_league ? 'I\'m back in this league' : 'I left this league — list it at the bottom, still counted'}">${l.left_league ? 'undo' : 'mark left'}</button>${pay}</div></td>
     <td class="roi-buy">${roiMoney(l.buy_in)}</td>
     ${cells}
     ${roiTotCells(roiTally(Object.values(ys)), 'roi-t-' + l.id)}
@@ -633,10 +647,12 @@ function roiDraw() {
   const old = document.getElementById('roi-wrap');
   const prevScroll = old?.scrollLeft, prevTop = old?.scrollTop || 0;
   const by      = roiIndex();
+  if (ROI.needsOnly && !Object.values(ROI.leagues).some(roiNeedsPrizes)) ROI.needsOnly = false;
   const rows    = roiShownLeagues(by);
   const years   = roiYears(by, [...rows, ...roiCounted()]);
   const leftN   = Object.values(ROI.leagues).filter(l => l.left_league && (ROI.showHidden || !l.hidden)).length;
   const hiddenN = Object.values(ROI.leagues).filter(l => l.hidden).length;
+  const needsN  = Object.values(ROI.leagues).filter(roiNeedsPrizes).length;
   const sb      = (label, key) => roiSortBtn(label, key, ROI.sort, 'roiSetSort');
   const head1 = years.map(y => `<th colspan="3" class="roi-ys${y === ROI.cur ? ' roi-now' : ''}">${y}${y === ROI.cur ? ' · now' : ''}</th>`).join('');
   const head2 = years.map(y => `<th class="roi-c roi-ys">${sb('Dues', `y:${y}:dues`)}</th><th class="roi-c">${sb('Won', `y:${y}:winnings`)}</th><th class="roi-cf">${sb('Fin', `y:${y}:finish`)}</th>`).join('');
@@ -646,6 +662,7 @@ function roiDraw() {
     ${roiEditHtml()}${roiImportHtml()}
     <div class="roi-bar">
       <span class="roi-sp"></span>
+      ${needsN ? `<button class="roi-pill${ROI.needsOnly ? ' on' : ''}" onclick="roiToggleNeeds()">Needs payouts (${needsN})</button>` : ''}
       ${leftN ? `<button class="roi-pill${ROI.hideLeft ? ' on' : ''}" onclick="roiToggleHideLeft()">Hide left (${leftN})</button>` : ''}
       ${hiddenN ? `<button class="roi-pill${ROI.showHidden ? ' on' : ''}" onclick="roiToggleHidden()">Show hidden (${hiddenN})</button>` : ''}
       <button class="ghost-btn" onclick="roiAddLeague()">+ League</button>
@@ -729,10 +746,11 @@ function roiAddLeague() {
 }
 
 // ── edit panel: rename, buy-in, hide, merge, delete ──
-function roiOpenEdit(id) {
+function roiToggleNeeds() { ROI.needsOnly = !ROI.needsOnly; roiDraw(); }
+function roiOpenEdit(id, focus = 'name') {
   ROI.editId = id; ROI.imp = null;
   roiDraw();
-  const el = document.getElementById('roi-e-name');
+  const el = document.getElementById(focus === 'name' ? 'roi-e-name' : 'roi-' + focus);
   if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.focus(); el.select(); }
 }
 function roiCloseEdit() { ROI.editId = null; roiDraw(); }
