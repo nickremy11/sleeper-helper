@@ -105,7 +105,7 @@ test('expected winnings: won + projected, gaps counted', () => {
   const add = (id, prizes, season, r, l = {}) => {
     lgs.push({ league_id: id, name: id });
     if (prizes) R.leagues['r' + id] = { id: 'r' + id, name: id, platform: 'sleeper', prizes, ...l };
-    if (prizes) R.seasons['r' + id + '|2026'] = { league_id: 'r' + id, season: 2026, ext_id: id, winnings: null, finish: null, auto_finish: null, auto_facts: null, ...season };
+    if (prizes) R.seasons['r' + id + '|2026'] = { league_id: 'r' + id, season: 2026, ext_id: id, dues: 50, winnings: null, finish: null, auto_finish: null, auto_facts: null, ...season };
     if (r) odds[id] = { made: true, p: 0, second: 0, third: 0, ...r };
   };
   const P = { first: 500, second: 200, third: 100, playoffs: 25, weekly: 10 };
@@ -123,6 +123,7 @@ test('expected winnings: won + projected, gaps counted', () => {
   const m = E.lsMoney(lgs, odds);
   near(m.won, 55 + 525 + 225 + 700 + 10 + 25);
   near(m.proj, 300);
+  near(m.dues, 9 * 50);   // every ledger league but the hidden one
   assert.deepStrictEqual([m.missing, m.unpriced, m.any], [2, 1, true]);
   R.leagues = {}; R.seasons = {};
   assert.strictEqual(E.lsMoney(lgs, odds).any, false);

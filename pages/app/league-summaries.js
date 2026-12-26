@@ -1630,14 +1630,15 @@ async function lsLoadMoney() {
   if (S.tab === 'leagues') lsDrawTable();
 }
 
-// → {won, proj, missing (in the bracket, no payouts entered), unpriced (payouts entered,
+// → {won, proj, dues, missing (in the bracket, no payouts entered), unpriced (payouts entered,
 // places can't be projected), unread, any, rows}
 function lsMoney(leagues, odds) {
-  const out = { won: 0, proj: 0, missing: 0, unpriced: 0, unread: 0, rows: [],
+  const out = { won: 0, proj: 0, dues: 0, missing: 0, unpriced: 0, unread: 0, rows: [],
     any: Object.values(ROI.leagues).some(roiHasPrizes) || Object.values(ROI.seasons).some(s => Number(s.season) === ROI.cur && s.winnings != null) };
   for (const lg of leagues) {
     const hit = lsRoiRow(lg), r = odds[lg.league_id];
     if (hit?.l.hidden) continue;   // hidden = out of every ledger total
+    out.dues += hit?.s.dues || 0;   // every league's dues, payouts entered or not; blank = not paid, as in the ledger
     const p = roiPrizeOf(hit?.l), priced = roiHasPrizes(hit?.l), typed = hit?.s.winnings;
     const places = r ? [[r.p, p.first], [r.second, p.second], [r.third, p.third]] : [];
     const settled = places.every(([q]) => q < 1e-9 || q > 1 - 1e-9);
@@ -1673,7 +1674,9 @@ function lsMoneyHtml(leagues, tc) {
   const tip = m.rows.map(r => `${r.name}: ${[r.won ? $(r.won) + ' won' : '', r.proj ? $(r.proj) + ' projected' : ''].filter(Boolean).join(' + ')}`).join('\n');
   const gaps = [m.unpriced && n(m.unpriced, "can't be projected"),
     m.unread && n(m.unread, "couldn't be read for prizes already won")].filter(Boolean);
-  return wrap(`<div class="rc-big" title="${esc(tip)}">${$(won + proj)}</div>
+  const profit = won + proj - Math.round(m.dues);
+  const net = `<span class="rc-net ${profit < 0 ? 'rc-neg' : 'rc-pos'}" title="Profit after ${$(m.dues)} in dues this year">(${roiMoney(profit, true)})</span>`;
+  return wrap(`<div class="rc-big" title="${esc(tip)}">${$(won + proj)} ${net}</div>
     <div class="rc-sub">${$(won)} already won + ${$(proj)} projected${m.missing ? ' + ' + link(n(m.missing, 'without payouts entered')) : ` · ${link('payouts')}`}</div>
     ${gaps.length ? `<div class="rc-sub">${gaps.join(' · ')}</div>` : ''}`);
 }
