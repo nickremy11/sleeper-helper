@@ -342,8 +342,8 @@
 <script src="/shared-utils.js?v=20261222"></script>
 <script src="/league-engine.js?v=20261225"></script>
 <script src="/miracle.js?v=20261117"></script>
-<script src="/matchup-tracker.js?v=20261223a"></script>
-<script src="/league-matchups.js?v=20261228"></script>
+<script src="/matchup-tracker.js?v=20261228"></script>
+<script src="/league-matchups.js?v=20261228b"></script>
 <script src="/playoff-money.js?v=20261225"></script>
 <script src="/app/roi.js?v=20261225c"></script>
 <script>
@@ -847,7 +847,7 @@ function lmBuild() {
   LM.noOpp = noOpp;
   LM.out = out;
   LM.poUnread = unread;
-  LM.roots = lmRootScores(LM.results, S.prefs);
+  LM.roots = lmRootsNow(LM.results, S.prefs);
   lmStampDeltas();
   LM.builtAt = Date.now();
 }
@@ -957,7 +957,7 @@ function lmLeagueRanks(lg) {
 }
 const lmOrd = n => n + (['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || 'th');
 const lmRankChip = k => !k ? '' : k.seed
-  ? `<span class="lm-seed" title="Playoff seed ${k.n} · ${k.rec} regular season">${k.n} seed</span>`
+  ? `<span class="lm-seed" title="Playoff seed ${k.n} · ${k.rec} regular season">#${k.n}</span>`
   : `<span class="lm-seed" title="${lmOrd(k.n)} of ${k.of} in the standings · ${k.rec}">${lmOrd(k.n)}</span>`;
 
 function lmRowHtml(r) {
@@ -1038,8 +1038,9 @@ function lmGameShort(team) {
 function lmRootChip(pid) {
   const x = pid && LM.roots[pid];
   if (!x) return '';
+  if (x.score == null) return '<span class="lm-root" style="background:var(--c-grey)" title="Root For Me: no contending matchup left that he can change">–</span>';
   const where = [x.mine && `starting for you in ${x.mine}`, x.theirs && `against you in ${x.theirs}`].filter(Boolean).join(', ');
-  return `<span class="lm-root" style="background:${rootColor(x.score)}" title="Root For Me ${x.score} — ${esc(scoreLabel(x.score))} (${where} contending matchup${x.mine + x.theirs !== 1 ? 's' : ''})">${x.score}</span>`;
+  return `<span class="lm-root" style="background:${rootColor(x.score)}" title="Root For Me ${x.adj ? '(adjusted) ' : ''}${x.score} — ${esc(scoreLabel(x.score))} (${where} contending matchup${x.mine + x.theirs !== 1 ? 's' : ''})">${x.score}</span>`;
 }
 
 // A lineup slot as a position chip, the Lineups tab's palette (.rs-pos). Flex slots stay
@@ -1130,7 +1131,7 @@ function lmDraw() {
   const rebuilding = LM.filter.role === 'contender'
     ? LM.rows.filter(r => !S.prefs[r.lg.league_id]?.contender && !LM.favs.has(r.lg.league_id)).length : 0;
   const notes = `<div class="mnm-note">${LM.favErr ? `<b class="mnm-bad">${esc(LM.favErr)}</b> ` : ''}${skips.length ? `Couldn't read: ${skips.map(x => `${esc(x.name)} (${esc(x.reason)})`).join(', ')}. ` : ''}${rebuilding ? `${rebuilding} matchup${rebuilding !== 1 ? 's' : ''} in leagues not tagged Contending hidden (<a href="${PREFS_SETUP_URL}">edit tags</a>, or set Mode to All). ` : ''}${outN ? `${outN} consolation game${outN !== 1 ? 's' : ''} left out (only title-chase and 3rd place games count in the playoffs). ` : ''}${LM.poUnread ? `Couldn't read ${LM.poUnread} playoff bracket${LM.poUnread !== 1 ? 's' : ''}, so ${LM.poUnread !== 1 ? 'those games are' : 'that game is'} shown either way. ` : ''}${LM.noOpp ? `${LM.noOpp} league${LM.noOpp !== 1 ? 's have' : ' has'} no head-to-head game this week. ` : ''}The tag by each name is the playoff seed; before the playoffs it's the place in the standings. Win % is the score now plus projections for what's left of each game. Click a matchup for both lineups; ☆ pins a league to the top. Scores update on Refresh (every 2 minutes with Auto on while a game is live); game clocks can lag up to 5 minutes.</div>
-    <div class="mnm-note lm-key"><b>Reading a lineup.</b> <b>Bold</b> name = playing now, <i>italic</i> = still to play, plain = done for the week (game over or no game). <span class="lm-live-n">Live</span> / to go = starters on the field now / yet to kick off. Green +x.x = scored since the last refresh. Proj = now + projection for what's left of his game. Status tags (outlined): ${lmInjTag('Questionable')} questionable, ${lmInjTag('Doubtful')} doubtful, ${lmInjTag('Out')} / ${lmInjTag('IR')} out — an Out player isn't counted in projections or the live / to go numbers. The filled number is his <a href="/rootforme">Root For Me</a> score across your contending leagues (100 = root hard for him, 0 = hard against).${LM.oppMode === 'optimal' ? ' Opponent: Optimal shows each opponent in the best lineup he could still set by projections (↑ = a player he isn\'t starting now); players whose game has started stay put.' : ''}</div>`;
+    <div class="mnm-note lm-key"><b>Reading a lineup.</b> <b>Bold</b> name = playing now, <i>italic</i> = still to play, plain = done for the week (game over or no game). <span class="lm-live-n">Live</span> / to go = starters on the field now / yet to kick off. Green +x.x = scored since the last refresh. Proj = now + projection for what's left of his game. Status tags (outlined): ${lmInjTag('Questionable')} questionable, ${lmInjTag('Doubtful')} doubtful, ${lmInjTag('Out')} / ${lmInjTag('IR')} out — an Out player isn't counted in projections or the live / to go numbers. The filled number is his <a href="/rootforme">Root For Me</a> score across your contending leagues (100 = root hard for him, 0 = hard against).${lmAdjOn() ? ' It\'s the adjusted score now: only matchups he can still change count (switch on Root For Me).' : ''}${LM.oppMode === 'optimal' ? ' Opponent: Optimal shows each opponent in the best lineup he could still set by projections (↑ = a player he isn\'t starting now); players whose game has started stay put.' : ''}</div>`;
 
   if (!S.mnmProj || !S.nflGames.length) {
     box.innerHTML = `<div class="mnm-card">${bar}<div class="err-state" style="margin-top:12px">${
