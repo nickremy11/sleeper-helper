@@ -127,6 +127,23 @@ test('lmPlayoffGame: title, 3rd place, 5th place, missed the playoffs', () => {
   assert.strictEqual(k(null, 1, 2), null);
 });
 
+test('lmMedal: only the final is gold; a semi or first round is not', () => {
+  const { lmPlayoffGame: k, lmMedal: m } = lmPage();
+  const medal = (a, b, round, bracket = SIX) => m(k(bracket, a, b, { round }), round, { bracket, teams: 6 });
+  assert.strictEqual(medal(1, 3, 3), 'gold');
+  assert.strictEqual(medal(1, 3, 4), 'gold');    // second week of a two-week final
+  assert.strictEqual(medal(4, 2, 3), 'bronze');
+  assert.strictEqual(medal(1, 4, 2), null);
+  assert.strictEqual(medal(4, 5, 1), null);
+  assert.strictEqual(medal(5, 6, 2), null);
+  // No final listed: the number of playoff teams says which round it is.
+  const noFinal = SIX.filter(g => g.r < 3);
+  assert.strictEqual(medal(1, 4, 2, noFinal), null);
+  assert.strictEqual(medal(1, 3, 3, noFinal), 'gold');
+  assert.strictEqual(m(null, 3, { teams: 6 }), null);
+  assert.strictEqual(m('title', 1, {}), null);
+});
+
 test('lmPlayoffGame: untagged consolation semis and the 7th place game are out', () => {
   const { lmPlayoffGame: k } = lmPage();
   const eight = [
