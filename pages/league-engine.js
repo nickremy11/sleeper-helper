@@ -369,8 +369,12 @@ function ownedPicks({ rosterId, rosters, tradedPicks, firstSeason, rounds, seaso
 // (Mid)"), {year_round: value} for FC's unqualified entry ("2027 1st"). They stay
 // separate on purpose: defaulting the unqualified one to `mid` overwrote the real
 // Mid value, and letting the bare key hold the max made it silently mean Early.
+// Around rookie drafts FC lists single picks ("2026 Pick 1.03") INSTEAD of the bands,
+// beside the flat "2026 1st". They get their own key ({"2026_1.3": value}, parsed as
+// rookiePickSlots does) and never touch the bare one; the round's missing bands are
+// then the average of their slots.
 function buildPickValueMap(fcRes) {
-  const map = {};
+  const map = {}, singles = {};   // singles: {year: {round: {slot: value}}}
   // FC marks picks with position "PI"; fall back to no-sleeperId for older formats.
   const isPickItem = item => {
     const pos = (item.player?.position || '').toUpperCase();
@@ -385,6 +389,15 @@ function buildPickValueMap(fcRes) {
     const yearM = name.match(/20(\d\d)/);
     if (!yearM) continue;
     const year = '20' + yearM[1];
+    const one = name.match(/\b(\d)\.(\d\d)\b/);
+    if (one) {
+      if (!(item.value > 0)) continue;
+      const rd = +one[1], slot = +one[2];
+      map[`${year}_${rd}.${slot}`] = item.value;
+      const Y = singles[year] = singles[year] || {};
+      (Y[rd] = Y[rd] || {})[slot] = item.value;
+      continue;
+    }
     let round = 0;
     if      (/\b1(st)?\b/.test(name) || /first/.test(name))  round = 1;
     else if (/\b2(nd)?\b/.test(name) || /second/.test(name)) round = 2;
@@ -400,6 +413,19 @@ function buildPickValueMap(fcRes) {
     if (q) map[`${year}_${round}_${q}`] = item.value;
     else   map[`${year}_${round}`]      = item.value;
   }
+  const BANDS = ['early', 'mid', 'late'];
+  for (const [year, rounds] of Object.entries(singles)) {
+    // Teams in FC's draft = its highest slot; a short list is read as 12 teams.
+    const top = Math.max(...Object.values(rounds).flatMap(o => Object.keys(o).map(Number)));
+    const teams = top >= 8 ? top : 12;
+    for (const [rd, slots] of Object.entries(rounds)) {
+      if (BANDS.some(q => map[`${year}_${rd}_${q}`] != null)) continue;   // FC's own bands win
+      for (const q of BANDS) {
+        const vals = Object.keys(slots).filter(s => pickQualForSlot(+s, teams) === q).map(s => slots[s]);
+        if (vals.length) map[`${year}_${rd}_${q}`] = Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
+      }
+    }
+  }
   return map;
 }
 
@@ -412,20 +438,25 @@ function pickQualForSlot(slot, numTeams) {
   return slot <= third ? 'early' : slot > numTeams - third ? 'late' : 'mid';
 }
 
-// Does FC publish Early/Mid/Late for this season yet? It only does so for the
-// upcoming rookie class; everything further out is one flat price per round.
+// Is this season banded (FC's own Early/Mid/Late, or bands averaged from its single
+// picks)? Only the upcoming rookie class is; everything further out is one flat
+// price per round.
 const fcHasQuals = (fcPickMap, season) =>
   ['early', 'mid', 'late'].some(q => fcPickMap[`${season}_1_${q}`] != null);
 
 // qualOverride forces the band instead of deriving it from the CURRENT season's
-// draft order, which says nothing about a future season.
-function getPickValue(season, round, origRosterId, ridToSlot, numTeams, fcPickMap, qualOverride) {
+// draft order, which says nothing about a future season. `slot` is the pick's slot in
+// ITS OWN season's draft: FC's price for that exact pick wins when it lists one.
+// ridToSlot only ever sets a band, because it is the current season's order.
+function getPickValue(season, round, origRosterId, ridToSlot, numTeams, fcPickMap, qualOverride, slot) {
   if (round > 4) return 0;
+  const exact = slot ? fcPickMap[`${season}_${round}.${+slot}`] : null;
+  if (exact) return exact;
   let q = qualOverride || null;
   if (!q) {
     q = 'mid';
-    const slot = ridToSlot?.[String(origRosterId)];
-    if (slot && numTeams > 0) q = pickQualForSlot(slot, numTeams);
+    const curSlot = ridToSlot?.[String(origRosterId)];
+    if (curSlot && numTeams > 0) q = pickQualForSlot(curSlot, numTeams);
   }
   // Real banded value first, then FC's own unqualified price for the round, then
   // the remaining bands as a last resort.
@@ -433,6 +464,7 @@ function getPickValue(season, round, origRosterId, ridToSlot, numTeams, fcPickMa
       || fcPickMap[`${season}_${round}`]
       || fcPickMap[`${season}_${round}_mid`]
       || fcPickMap[`${season}_${round}_early`]
+      || fcPickMap[`${season}_${round}_late`]
       || 0;
 }
 
@@ -440,7 +472,8 @@ function getPickValue(season, round, origRosterId, ridToSlot, numTeams, fcPickMa
 // likely early pick → worth more). This re-READS FC's price for the implied band;
 // the ×2.0/×1.4/×1.0 multiplier survives only for a season FC hasn't banded, since
 // it overshoots FC's own "(Early)" ceiling. A pick with an estimated slot
-// (`estSlot`, see estimatePickSlots) is banded by that slot instead. Updates pick.val and team.draft in place.
+// (`estSlot`, see estimatePickSlots) takes FC's price for that slot, or the slot's
+// band while FC lists no single picks. Updates pick.val and team.draft in place.
 function revaluePicksByOdds(teams, oddsByRoster, { nextSeason, ridToSlot, numTeams, fcPickMap }) {
   const banded = fcHasQuals(fcPickMap, nextSeason);
   for (const t of teams) {
@@ -451,7 +484,7 @@ function revaluePicksByOdds(teams, oddsByRoster, { nextSeason, ridToSlot, numTea
               : o != null ? pickQualForOdds(o) : null;
       if (q) {
         if (banded) {
-          const val = getPickValue(pick.season, pick.round, pick.originalRosterId, ridToSlot, numTeams, fcPickMap, q);
+          const val = getPickValue(pick.season, pick.round, pick.originalRosterId, ridToSlot, numTeams, fcPickMap, q, pick.estSlot);
           if (val > 0) pick.val = val;
         } else {
           pick.val = Math.round(pick.val * (q === 'late' ? 1.0 : q === 'mid' ? 1.4 : 2.0));

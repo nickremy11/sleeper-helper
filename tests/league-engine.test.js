@@ -160,6 +160,54 @@ test('pick value: a banded entry never gets overwritten by the unqualified one',
   assert.strictEqual(E.getPickValue('2027', 5, 1, null, 12, map), 0);
 });
 
+// FantasyCalc's shape around rookie drafts (July 2026): every pick on its own, the flat
+// round price beside them, no Early / Mid / Late.
+const singlePicks = (year, n = 12, rounds = 4) => Array.from({ length: rounds * n }, (_, i) => ({
+  player: { name: `${year} Pick ${Math.floor(i / n) + 1}.${String(i % n + 1).padStart(2, '0')}`, position: 'PICK' }, value: 7000 - i * 100,
+}));
+const flat = (name, value) => ({ player: { name, position: 'PICK' }, value });
+
+test('pick value: single picks keep their own keys and never touch the round price', () => {
+  const map = E.buildPickValueMap([flat('2027 1st', 2904), ...singlePicks('2027'), flat('2027 2nd', 1728)]);
+  assert.strictEqual(map['2027_1'], 2904);
+  assert.strictEqual(map['2027_2'], 1728);
+  assert.strictEqual(map['2027_1.1'], 7000);
+  assert.strictEqual(map['2027_1.10'], 6100);
+  // no flat price listed → no bare key invented
+  assert.strictEqual(E.buildPickValueMap(singlePicks('2027'))['2027_1'], undefined);
+});
+
+test('pick value: bands come from the average of their slots when FC lists only single picks', () => {
+  const map = E.buildPickValueMap([flat('2027 1st', 2904), ...singlePicks('2027')]);
+  assert.strictEqual(map['2027_1_early'], 6850);   // 1.01–1.04
+  assert.strictEqual(map['2027_1_mid'], 6450);
+  assert.strictEqual(map['2027_1_late'], 6050);
+  assert.strictEqual(E.getPickValue('2027', 1, 5, null, 12, map), 6450);   // no known slot
+  // a 10-team list bands by 10
+  assert.strictEqual(E.buildPickValueMap(singlePicks('2027', 10))['2027_1_late'], 6250);   // 1.07–1.10
+  // FC's own bands are never replaced
+  assert.strictEqual(E.buildPickValueMap([...singlePicks('2027'), flat('2027 1st (Early)', 5244)])['2027_1_early'], 5244);
+});
+
+test('pick value: a known slot takes the exact price, last season\'s order only a band', () => {
+  const map = E.buildPickValueMap(singlePicks('2027'));
+  assert.strictEqual(E.getPickValue('2027', 1, 5, null, 12, map, null, 1), 7000);
+  assert.strictEqual(E.getPickValue('2027', 1, 5, null, 14, map, 'late', 13), 6050);   // slot FC doesn't list
+  assert.strictEqual(E.getPickValue('2027', 1, 5, { 5: 1 }, 12, map), 6850);
+  assert.strictEqual(E.getPickValue('2027', 5, 5, null, 12, map, null, 1), 0);
+  const only = E.buildPickValueMap([flat('2027 Pick 1.12', 2100)]);
+  assert.strictEqual(E.getPickValue('2027', 1, 5, null, 12, only), 2100);
+});
+
+test('next-year picks with single-pick prices: slot price, else the band for the odds, never a multiplier', () => {
+  const map = E.buildPickValueMap([flat('2027 1st', 2904), ...singlePicks('2027'), flat('2028 1st', 2392)]);
+  const run = (p, odds) => { const t = { pickList: [{ round: 1, originalRosterId: 1, val: 2904, ...p }] }; E.revaluePicksByOdds([t], odds, { nextSeason: '2027', ridToSlot: null, numTeams: 12, fcPickMap: map }); return t.draft; };
+  assert.strictEqual(run({ season: '2027', estSlot: 3 }, { 1: 0 }), 6800);
+  assert.strictEqual(run({ season: '2027' }, { 1: 0 }), 6850);
+  assert.strictEqual(run({ season: '2027' }, { 1: 1 }), 6050);
+  assert.strictEqual(run({ season: '2028', val: 2392 }, { 1: 0 }), 2392);
+});
+
 test('ESPN position 16 is D/ST, so it never counts as a DB', () => {
   assert.strictEqual(E.ESPN_POS_MAP[16], 'DEF');
   assert.strictEqual(E.crNormPos(E.ESPN_POS_MAP[16]), null);
