@@ -197,6 +197,14 @@ test('a consolation game is read as out, a failed bracket keeps the game', async
   assert.deepStrictEqual(lmRootScores([r], prefs), {});
 });
 
+test('ESPN: the week read asks for mMatchupScore, the only view with playoffTierType', async () => {
+  const urls = [];
+  const ctx = lmPage(async u => { urls.push(u); return { ok: false, status: 500 }; });
+  ctx.S.espnSkips = [];
+  await ctx.fetchEspnLeagueMatchup({ league_id: 'espn_1', source: 'espn' }, 17);
+  assert.match(urls[0], /[?&]view=mMatchupScore(&|$)/);
+});
+
 test('ESPN: 3rd place is told apart from 5th in the consolation ladder', () => {
   const { lmEspnPlayoffGame: k } = lmPage();
   const g = (matchupPeriodId, h, a, winner, playoffTierType = 'WINNERS_BRACKET') =>

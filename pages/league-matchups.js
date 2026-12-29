@@ -214,8 +214,10 @@ const LM_ESPN_WEEK = {};
 async function fetchEspnLeagueMatchup(league, week = S.week) {
   try {
     const espnId = league.league_id.replace('espn_', '');
+    // mMatchupScore is what carries playoffTierType; without it every playoff game
+    // reads as a regular-season one.
     const r = await fetch(
-      `${API}/espn/fantasy/${espnId}?view=mMatchup&view=mRoster&view=mTeam&view=mSettings&scoringPeriodId=${week}&seasonId=${S.season}`,
+      `${API}/espn/fantasy/${espnId}?view=mMatchup&view=mMatchupScore&view=mRoster&view=mTeam&view=mSettings&scoringPeriodId=${week}&seasonId=${S.season}`,
       { credentials: 'include' }
     );
     if (!r.ok) return espnSkip(league, `ESPN returned HTTP ${r.status}`);
