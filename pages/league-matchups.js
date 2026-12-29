@@ -68,6 +68,27 @@ function lmEspnPlayoffGame(schedule, game, settings) {
   return kind === 'third' ? 'third' : 'out';
 }
 
+// Where each team stands → {id: {n, of, seed, rec}}, or {} before a game is in the books.
+// `seed: true` = its playoff seed, for the teams in the bracket; otherwise its place in
+// the standings today. teams: [{id, w, l, t, pf, seed?}] (`seed` = ESPN's playoffSeed,
+// which knows the league's tiebreaks). `seeds` = the bracket's ids, best first; `inIds` =
+// who is in it, for a bracket whose layout doesn't give the seeds (record order then).
+// Needs nothing but its arguments.
+function lmTeamRanks(teams, { seeds = null, inIds = null } = {}) {
+  const played = t => t.w + t.l + t.t;
+  if (!teams?.some(played)) return {};
+  const pct = t => played(t) ? (t.w + t.t / 2) / played(t) : 0;
+  const order = teams.every(t => t.seed > 0) ? [...teams].sort((a, b) => a.seed - b.seed)
+    : [...teams].sort((a, b) => pct(b) - pct(a) || b.pf - a.pf);
+  const po = seeds || (inIds?.size >= 2 ? order.map(t => t.id).filter(id => inIds.has(id)) : []);
+  const out = {};
+  order.forEach((t, i) => {
+    const s = po.indexOf(t.id);
+    out[t.id] = { n: (s >= 0 ? s : i) + 1, of: teams.length, seed: s >= 0, rec: `${t.w}–${t.l}${t.t ? `–${t.t}` : ''}` };
+  });
+  return out;
+}
+
 // One league's winners bracket, kept 10 minutes: it only moves when a week ends, and
 // a Refresh re-reads every league. A failed read is null and never kept.
 const LM_BRACKETS = {};
@@ -254,6 +275,8 @@ async function fetchEspnLeagueMatchup(league, week = S.week) {
     return {
       league,
       sideOf,
+      myTeamId: myTeam.id,
+      oppTeamId: oppTeam?.id ?? null,
       // ESPN lists a playoff bye as a game with only one team in it.
       bye: !oppTeam && !!matchup.playoffTierType && matchup.playoffTierType !== 'NONE',
       out: lmEspnPlayoffGame(d.schedule, matchup, d.settings) === 'out',

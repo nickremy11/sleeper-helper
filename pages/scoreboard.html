@@ -92,7 +92,6 @@
 .mnm-mu-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .mnm-mu-name { font-family: var(--font-body), serif; font-weight: 600; font-size: 1rem; color: var(--parchment); flex: 1; min-width: 0; }
 .mnm-mu-val { font-family: var(--font-body), serif; color: var(--gold-light); }
-.mnm-mu-score { font-family: var(--font-head), serif; font-size: 0.95rem; color: var(--cream); white-space: nowrap; }
 .mnm-bar { position: relative; height: 6px; background: rgba(224,128,128,0.35); border-radius: 3px; margin: 7px 0 6px; overflow: hidden; }
 .mnm-bar > span { position: absolute; left: 0; top: 0; bottom: 0; background: var(--green-light); }
 .mnm-need { font-family: var(--font-body), serif; font-size: 0.92rem; color: var(--parchment); }
@@ -152,11 +151,38 @@
 .lm-lu-nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lm-root { flex-shrink: 0; font-family: var(--font-head), serif; font-size: 0.7rem; font-weight: 700; line-height: 1; min-width: 26px; text-align: center; padding: 3px 4px; border-radius: 3px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.4); cursor: help; }
 .lm-tag { font-family: var(--font-display), serif; font-size: 0.61rem; letter-spacing: 0.1em; color: var(--brown-light); border: 1px solid var(--brown-mid); padding: 1px 4px; border-radius: 2px; vertical-align: middle; }
-.lm-pct { font-family: var(--font-head), serif; font-weight: 700; font-size: 0.95rem; color: var(--lm-c); min-width: 42px; text-align: right; white-space: nowrap; }
-.lm-sub { display: flex; flex-wrap: wrap; gap: 2px 12px; font-family: var(--font-body), serif; font-size: 0.85rem; color: var(--brown-light); }
-.lm-sub-opp { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.lm-proj { white-space: nowrap; }
-.lm-med { white-space: nowrap; }
+.lm-pct { font-family: var(--font-head), serif; font-weight: 700; font-size: 1.25rem; line-height: 1.1; color: var(--lm-c); white-space: nowrap; }
+.lm-med { font-family: var(--font-body), serif; font-size: 0.85rem; white-space: nowrap; }
+/* A matchup: my half, the win % in the middle, his half mirrored */
+.lm-vs { display: grid; grid-template-columns: minmax(0, 1fr) 66px minmax(0, 1fr); align-items: start; margin-top: 6px; font-family: var(--font-body), serif; }
+.lm-mid { text-align: center; }
+.lm-mid small { display: block; font-size: 0.75rem; color: var(--brown-light); }
+.lm-side { display: flex; justify-content: space-between; gap: 10px; min-width: 0; }
+.lm-side.opp { flex-direction: row-reverse; text-align: right; }
+.lm-who { flex: 1; min-width: 0; }
+.lm-team { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+.lm-side.opp .lm-team { flex-direction: row-reverse; }
+.lm-team b { flex: 0 1 auto; min-width: 0; font-size: 0.95rem; font-weight: 600; color: var(--parchment); }
+.lm-team > span:last-child:not(.lm-seed) { flex: 0 2 auto; min-width: 0; font-size: 0.8rem; color: var(--brown-light); }
+.lm-team b, .lm-team > span:last-child:not(.lm-seed) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lm-seed { flex-shrink: 0; font-size: 0.72rem; font-weight: 700; line-height: 1; white-space: nowrap; color: var(--parchment); border: 1px solid var(--brown-light); border-radius: 3px; padding: 2px 5px; cursor: help; }
+.lm-left { font-size: 0.82rem; color: var(--brown-light); }
+.lm-score { flex-shrink: 0; text-align: right; }
+.lm-side.opp .lm-score { text-align: left; }
+.lm-score b { display: block; font-family: var(--font-head), serif; font-size: 1.25rem; line-height: 1.1; font-weight: 700; color: var(--cream); }
+.lm-behind .lm-score b { font-weight: 400; color: var(--brown-light); }
+.lm-score span { font-size: 0.78rem; color: var(--brown-light); white-space: nowrap; }
+@media (max-width: 640px) {
+  .lm-vs { grid-template-columns: minmax(0, 1fr) 58px minmax(0, 1fr); align-items: end; }
+  .lm-side, .lm-side.opp { flex-direction: column; gap: 3px; }
+  .lm-who { flex: none; }
+  .lm-team { flex-wrap: wrap; gap: 1px 6px; }
+  .lm-side.opp .lm-team { flex-direction: row; justify-content: flex-end; }
+  .lm-team b { max-width: 100%; }
+  .lm-team > span:last-child:not(.lm-seed) { flex: 0 0 100%; }
+  .lm-side .lm-score { text-align: left; }
+  .lm-side.opp .lm-score { text-align: right; }
+}
 /* Click-in lineup view: both sides, slot by slot */
 .lm-row { cursor: pointer; border-radius: 2px; }
 .lm-row:hover { background: rgba(var(--tint),0.025); }
@@ -165,8 +191,6 @@
 .lm-row.open .lm-caret { transform: rotate(90deg); color: var(--gold); }
 .lm-detail { margin: 10px 0 2px; cursor: default; }
 .lm-lu { width: 100%; border-collapse: collapse; table-layout: fixed; font-family: var(--font-body), serif; }
-.lm-lu th { font-family: var(--font-display), serif; font-size: 0.61rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold); padding: 4px 6px; border-bottom: 1px solid var(--brown-mid); font-weight: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lm-lu th.lm-lu-r { text-align: right; }
 .lm-lu td { padding: 5px 6px; border-bottom: 1px dashed rgba(var(--tint),0.07); vertical-align: middle; }
 .lm-lu tr:last-child td { border-bottom: none; }
 .lm-lu .lm-lu-slot { width: 52px; text-align: center; font-family: var(--font-display), serif; font-size: 0.6rem; letter-spacing: 0.06em; color: var(--brown-light); }
@@ -175,8 +199,8 @@
 .lm-lu-slot .rs-pos + .rs-pos { margin-top: 2px; }
 .rs-pos-K   { background: #9fb3c8; }
 .rs-pos-DEF { background: #a7a7a7; }
-.lm-lu .lm-lu-pts { width: 62px; white-space: nowrap; }
-.lm-lu .lm-lu-pts.r { text-align: right; }
+.lm-lu .lm-lu-pts { width: 86px; white-space: nowrap; text-align: right; }
+.lm-lu .lm-lu-pts.r { text-align: left; }
 .lm-lu-name { color: var(--parchment); font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lm-lu-sub { font-size: 0.75rem; color: var(--brown-light); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lm-lu-r .lm-lu-name, .lm-lu-r .lm-lu-sub { text-align: right; }
@@ -212,9 +236,10 @@
   .week-auto { margin-left: auto; }
   .lm-lu .lm-lu-slot { width: 34px; font-size: 0.6rem; letter-spacing: 0; }
   .lm-lu-slot .rs-pos { font-size: 0.6rem; letter-spacing: 0; }
-  .lm-lu .lm-lu-pts { width: 48px; }
+  .lm-lu .lm-lu-pts { width: 52px; }
   .lm-lu td { padding: 4px 3px; }
-  .lm-lu-name { font-size: 0.82rem; gap: 4px; }
+  .lm-lu-name { font-size: 0.82rem; gap: 2px 4px; flex-wrap: wrap; }
+  .lm-lu-nm { flex: 0 0 100%; order: -1; }   /* the name gets its own line, tags under it */
   .lm-root { min-width: 22px; padding: 2px 3px; font-size: 0.64rem; }
 }
 @media (max-width: 640px) {
@@ -318,7 +343,7 @@
 <script src="/league-engine.js?v=20261225"></script>
 <script src="/miracle.js?v=20261117"></script>
 <script src="/matchup-tracker.js?v=20261223a"></script>
-<script src="/league-matchups.js?v=20261225"></script>
+<script src="/league-matchups.js?v=20261228"></script>
 <script src="/playoff-money.js?v=20261225"></script>
 <script src="/app/roi.js?v=20261225c"></script>
 <script>
@@ -587,7 +612,8 @@ document.getElementById('auto-refresh').checked = rfmAutoOn();
 // the reads are /league-matchups.js; this is the plumbing + rendering.
 const LM = {
   results: [], rows: [], week: null,
-  names: {},    // {lgId: {rosterId: team name}} — Sleeper, fetched once
+  names: {},    // {lgId: {rosterId: [name, second name]}} — Sleeper, fetched once
+  teams: {},    // {lgId: [{id, w, l, t, pf}]} — Sleeper records, off the same read
   skips: [],    // [{name, reason}] Sleeper leagues whose read failed
   filter: { fmt: 'all', role: 'contender', lineup: 'all' },   // opens on the leagues tagged Contending (untagged ones count as contending)
   open: new Set(),  // lgIds whose lineups are expanded — survives every Refresh
@@ -806,7 +832,7 @@ function lmBuild() {
       && lmOptimalSide(r.oppMatchup, r, fracs, LM.unavail[lg.league_id])) || lmSide(r.oppMatchup, r, fracs);
     // Nobody's set a lineup yet (schedule posted, week not started).
     if (!my.proj && !opp.proj && !my.now && !opp.now) { noOpp++; continue; }
-    const row = { lg, my, opp, oppRosterId: r.oppMatchup.roster_id, oppName: r.oppName || null, ...lmEvaluate(my, opp), medianP: null };
+    const row = { lg, my, opp, myId: r.myTeamId ?? r.myMatchup.roster_id, oppId: r.oppTeamId ?? r.oppMatchup.roster_id, ...lmEvaluate(my, opp), medianP: null };
     // Only Sleeper exposes a median game; ESPN's settings have no such flag.
     // No median game in the playoffs: from playoff_week_start on, it's H2H only.
     const poStart = +lg.settings?.playoff_week_start || 0;
@@ -838,7 +864,7 @@ async function lmLoadNames() {
         sbRosters(lg.league_id),
       ]);
       const byUser = {};
-      for (const u of users || []) byUser[u.user_id] = shOwnerLabel(...shSleeperUserNames(u)) || null;
+      for (const u of users || []) byUser[u.user_id] = lmNames(...shSleeperUserNames(u));
       const out = {};
       const unavail = new Set();
       for (const ro of rosters || []) {
@@ -846,8 +872,10 @@ async function lmLoadNames() {
         for (const pid of [...(ro.reserve || []), ...(ro.taxi || [])]) unavail.add(pid);
       }
       LM.names[lg.league_id] = out;
+      LM.teams[lg.league_id] = (rosters || []).map(({ roster_id, settings: x = {} }) => ({ id: roster_id, w: x?.wins || 0, l: x?.losses || 0, t: x?.ties || 0,
+        pf: (x?.fpts || 0) + (x?.fpts_decimal || 0) / 100 }));
       LM.unavail[lg.league_id] = unavail;
-    } catch { /* the row just reads "vs opponent" */ }
+    } catch { /* the row just reads "Me" / "Opponent" */ }
   }));
   // An optimal opponent built before IR / taxi were known may have started one.
   if (LM.oppMode === 'optimal') lmBuild();
@@ -899,32 +927,73 @@ function lmInjTag(inj) {
 const lmRec = (w, l, t) => `${w}–${l}${t ? `–${t}` : ''}`;
 const lmNum = n => (Math.round(n * 10) / 10).toFixed(1);
 
+const lmNames = (a, b) => { const n = shOwnerName(a, b); return n ? [n, shOwnerSub(a, b)] : null; };
+
+// [name, second name] for a team: username then team name, ESPN the other way round.
+function lmTeamNames(r, id) {
+  const e = r.lg.source === 'espn' && LM_ESPN_WEEK[r.lg.league_id]?.data;
+  if (!e) return LM.names[r.lg.league_id]?.[id] || null;
+  const t = (e.teams || []).find(x => x.id === id);
+  return t ? lmNames(shEspnTeamName(t), shEspnOwner(e, t)) : null;
+}
+
+// lmTeamRanks() for one league: playoff seeds in a playoff week, else today's standings.
+// Everything it reads came with the matchups and the names, so it costs no request.
+function lmLeagueRanks(lg) {
+  const id = lg.league_id;
+  if (POINTS_ONLY_LEAGUES.has(id) || LS_BIG_POOL_LEAGUES.has(id)) return {};   // records mean nothing there
+  if (lg.source === 'espn') {
+    const e = LM_ESPN_WEEK[id]?.data, ss = e?.settings?.scheduleSettings || {};
+    const teams = (e?.teams || []).map(t => { const o = t.record?.overall || {};
+      return { id: t.id, w: o.wins || 0, l: o.losses || 0, t: o.ties || 0, pf: o.pointsFor || 0, seed: t.playoffSeed }; });
+    const po = ss.matchupPeriodCount && LM.week > ss.matchupPeriodCount && S.nowWeek > ss.matchupPeriodCount;
+    return lmTeamRanks(teams, { seeds: po ? espnWinnersBracket({ schedule: e.schedule, regWeeks: ss.matchupPeriodCount, playoffTeams: ss.playoffTeamCount,
+      seedOf: Object.fromEntries(teams.map(t => [t.id, t.seed])) })?.seeds : null });
+  }
+  const start = +lg.settings?.playoff_week_start || 0;
+  const bracket = start && LM.week >= start && S.nowWeek >= start ? LM_BRACKETS[id]?.data : null;
+  return lmTeamRanks(LM.teams[id], bracket?.length ? { inIds: bracketRosterIds(bracket),
+    seeds: !lg.source || lg.source === 'sleeper' ? sleeperBracketSeeds(bracket) : null } : {});
+}
+const lmOrd = n => n + (['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || 'th');
+const lmRankChip = k => !k ? '' : k.seed
+  ? `<span class="lm-seed" title="Playoff seed ${k.n} · ${k.rec} regular season">${k.n} seed</span>`
+  : `<span class="lm-seed" title="${lmOrd(k.n)} of ${k.of} in the standings · ${k.rec}">${lmOrd(k.n)}</span>`;
+
 function lmRowHtml(r) {
   const { lg, my, opp } = r;
   const value = +(S.prefs[lg.league_id]?.value) || 0;
-  const opponent = r.oppName || LM.names[lg.league_id]?.[r.oppRosterId] || 'opponent';
   const pct = Math.round(r.p * 100);
-  const pctLabel = r.final ? (r.mu > 0 ? 'Won' : r.mu < 0 ? 'Lost' : 'Tied') : (pct >= 100 ? '>99%' : pct <= 0 ? '<1%' : `${pct}%`);
-  const left = r.final ? 'Final' : `${lmCounts(my)} <span class="lm-v">v</span> ${lmCounts(opp)}`;
+  const pctLabel = r.final ? (r.mu > 0 ? 'Won' : r.mu < 0 ? 'Lost' : 'Tied') : (pct >= 100 ? '&gt;99%' : pct <= 0 ? '&lt;1%' : `${pct}%`);
   const median = r.medianP == null ? ''
     : `<span class="lm-med ${r.medianP >= 0.5 ? 'mnm-good' : 'mnm-bad'}">Median ${Math.round(r.medianP * 100)}%</span>`;
   const open = LM.open.has(lg.league_id);
   const fav = LM.favs.has(lg.league_id);
+  const ranks = lmLeagueRanks(lg);
+  const oppNames = lmTeamNames(r, r.oppId) || ['Opponent', ''];
+  const optimal = opp.optimal ? ` <span class="lm-opt-tag" title="Opponent's best lineup by projections${opp.swaps ? ` — ${opp.swaps} change${opp.swaps !== 1 ? 's' : ''} from what he has set` : ' — already what he has set'}">optimal${opp.swaps ? ` +${opp.swaps}` : ''}</span>` : '';
+  // One team's half: who (rank, names, players left) on the outside, points by the middle.
+  const half = (s, other, id, [name, sub], cls, tag = '') => `<div class="lm-side ${cls}${s.now < other.now ? ' lm-behind' : ''}">
+        <div class="lm-who">
+          <div class="lm-team">${lmRankChip(ranks[id])}<b title="${esc(name)}">${esc(name)}</b>${sub ? `<span title="${esc(sub)}">${esc(sub)}</span>` : ''}</div>
+          <div class="lm-left">${r.final ? 'Final' : lmCounts(s)}${tag}</div>
+        </div>
+        <div class="lm-score"><b>${lmNum(s.now)}</b>${r.final ? '' : `<span>proj ${lmNum(s.proj)}</span>`}</div>
+      </div>`;
   return `<div class="mnm-mu lm-row lm-t-${r.tier}${open ? ' open' : ''}" onclick="lmToggle(event, ${jsArg(lg.league_id)})">
     <div class="mnm-mu-head">
       <button type="button" class="lm-star${fav ? ' on' : ''}" onclick="lmFav(event, ${jsArg(lg.league_id)})"
         title="${fav ? 'Unpin from the top' : 'Pin to the top'}" aria-label="${fav ? 'Unfavourite' : 'Favourite'} ${esc(lg.name || 'league')}" aria-pressed="${fav}">${fav ? '★' : '☆'}</button>
       <span class="mnm-mu-name"><span class="lm-caret">▶</span>${esc(lg.name || 'League')}${value ? ` <span class="mnm-mu-val">$${value}</span>` : ''}${lg.source === 'espn' ? ' <span class="lm-tag">ESPN</span>' : ''}</span>
-      <span class="mnm-mu-score">${lmNum(my.now)} – ${lmNum(opp.now)}</span>
-      <span class="lm-pct">${pctLabel}</span>
+      ${median}
+    </div>
+    <div class="lm-vs">
+      ${half(my, opp, r.myId, lmTeamNames(r, r.myId) || ['Me', ''], 'me')}
+      <div class="lm-mid"><span class="lm-pct">${pctLabel}</span>${r.final ? '' : '<small>to win</small>'}</div>
+      ${half(opp, my, r.oppId, oppNames, 'opp', optimal)}
     </div>
     <div class="mnm-bar"><span style="width:${(r.p * 100).toFixed(1)}%"></span></div>
-    <div class="lm-sub">
-      <span class="lm-sub-opp">vs ${esc(opponent)}${opp.optimal ? ` <span class="lm-opt-tag" title="Opponent's best lineup by projections${opp.swaps ? ` — ${opp.swaps} change${opp.swaps !== 1 ? 's' : ''} from what he has set` : ' — already what he has set'}">optimal${opp.swaps ? ` +${opp.swaps}` : ''}</span>` : ''} · ${left}</span>
-      ${median}
-      ${r.final ? '' : `<span class="lm-proj">Proj ${lmNum(my.proj)} – ${lmNum(opp.proj)}</span>`}
-    </div>
-    ${open ? lmDetailHtml(r, opponent) : ''}
+    ${open ? lmDetailHtml(r, oppNames[0]) : ''}
   </div>`;
 }
 
@@ -1026,7 +1095,6 @@ function lmDetailHtml(r, opponent) {
   return `<div class="lm-detail">
     <table class="lm-lu">
       <colgroup><col><col class="lm-lu-pts"><col class="lm-lu-slot"><col class="lm-lu-pts"><col></colgroup>
-      <thead><tr><th>Me</th><th></th><th></th><th></th><th class="lm-lu-r">${esc(opponent)}${r.opp.optimal ? ' · optimal' : ''}</th></tr></thead>
       <tbody>${body}</tbody>
     </table>
     ${r.my.bestBall ? `<div class="mnm-note" style="margin-top:6px">Best ball: the dimmed players aren't in the projected lineup.</div>` : ''}
@@ -1061,7 +1129,7 @@ function lmDraw() {
   // Leagues the Contenders pill is hiding, so a wrong tag is easy to spot.
   const rebuilding = LM.filter.role === 'contender'
     ? LM.rows.filter(r => !S.prefs[r.lg.league_id]?.contender && !LM.favs.has(r.lg.league_id)).length : 0;
-  const notes = `<div class="mnm-note">${LM.favErr ? `<b class="mnm-bad">${esc(LM.favErr)}</b> ` : ''}${skips.length ? `Couldn't read: ${skips.map(x => `${esc(x.name)} (${esc(x.reason)})`).join(', ')}. ` : ''}${rebuilding ? `${rebuilding} matchup${rebuilding !== 1 ? 's' : ''} in leagues not tagged Contending hidden (<a href="${PREFS_SETUP_URL}">edit tags</a>, or set Mode to All). ` : ''}${outN ? `${outN} consolation game${outN !== 1 ? 's' : ''} left out (only title-chase and 3rd place games count in the playoffs). ` : ''}${LM.poUnread ? `Couldn't read ${LM.poUnread} playoff bracket${LM.poUnread !== 1 ? 's' : ''}, so ${LM.poUnread !== 1 ? 'those games are' : 'that game is'} shown either way. ` : ''}${LM.noOpp ? `${LM.noOpp} league${LM.noOpp !== 1 ? 's have' : ' has'} no head-to-head game this week. ` : ''}Win % is the score now plus projections for what's left of each game. Click a matchup for both lineups; ☆ pins a league to the top. Scores update on Refresh (every 2 minutes with Auto on while a game is live); game clocks can lag up to 5 minutes.</div>
+  const notes = `<div class="mnm-note">${LM.favErr ? `<b class="mnm-bad">${esc(LM.favErr)}</b> ` : ''}${skips.length ? `Couldn't read: ${skips.map(x => `${esc(x.name)} (${esc(x.reason)})`).join(', ')}. ` : ''}${rebuilding ? `${rebuilding} matchup${rebuilding !== 1 ? 's' : ''} in leagues not tagged Contending hidden (<a href="${PREFS_SETUP_URL}">edit tags</a>, or set Mode to All). ` : ''}${outN ? `${outN} consolation game${outN !== 1 ? 's' : ''} left out (only title-chase and 3rd place games count in the playoffs). ` : ''}${LM.poUnread ? `Couldn't read ${LM.poUnread} playoff bracket${LM.poUnread !== 1 ? 's' : ''}, so ${LM.poUnread !== 1 ? 'those games are' : 'that game is'} shown either way. ` : ''}${LM.noOpp ? `${LM.noOpp} league${LM.noOpp !== 1 ? 's have' : ' has'} no head-to-head game this week. ` : ''}The tag by each name is the playoff seed; before the playoffs it's the place in the standings. Win % is the score now plus projections for what's left of each game. Click a matchup for both lineups; ☆ pins a league to the top. Scores update on Refresh (every 2 minutes with Auto on while a game is live); game clocks can lag up to 5 minutes.</div>
     <div class="mnm-note lm-key"><b>Reading a lineup.</b> <b>Bold</b> name = playing now, <i>italic</i> = still to play, plain = done for the week (game over or no game). <span class="lm-live-n">Live</span> / to go = starters on the field now / yet to kick off. Green +x.x = scored since the last refresh. Proj = now + projection for what's left of his game. Status tags (outlined): ${lmInjTag('Questionable')} questionable, ${lmInjTag('Doubtful')} doubtful, ${lmInjTag('Out')} / ${lmInjTag('IR')} out — an Out player isn't counted in projections or the live / to go numbers. The filled number is his <a href="/rootforme">Root For Me</a> score across your contending leagues (100 = root hard for him, 0 = hard against).${LM.oppMode === 'optimal' ? ' Opponent: Optimal shows each opponent in the best lineup he could still set by projections (↑ = a player he isn\'t starting now); players whose game has started stay put.' : ''}</div>`;
 
   if (!S.mnmProj || !S.nflGames.length) {

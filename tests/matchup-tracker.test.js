@@ -202,3 +202,19 @@ test('toss-up runs from 35% to 65%, by the percent shown', () => {
   const t = p => lmTier(p > 0.5 ? 5 : -5, 28, 10, p);
   assert.deepStrictEqual([0.34, 0.35, 0.5, 0.65, 0.654, 0.66].map(t), ['bad', 'toss', 'toss', 'toss', 'toss', 'good']);
 });
+
+test('team ranks: standings before the playoffs, bracket seeds in them', () => {
+  const ctx = {};
+  require('node:vm').runInNewContext(
+    require('node:fs').readFileSync(require('node:path').join(__dirname, '../pages/league-matchups.js'), 'utf8'), ctx);
+  const T = (id, w, l, pf, seed) => ({ id, w, l, t: 0, pf, seed });
+  const at = (r, id) => r[id] && [r[id].n, r[id].seed];
+  const teams = [T(1, 9, 5, 1500), T(2, 9, 5, 1600), T(3, 12, 2, 1400), T(4, 3, 11, 1700)];
+  let r = ctx.lmTeamRanks(teams);
+  assert.deepStrictEqual([at(r, 3), at(r, 2), at(r, 1), at(r, 4), r[1].rec], [[1, false], [2, false], [3, false], [4, false], '9–5']);
+  assert.deepStrictEqual(at(ctx.lmTeamRanks(teams, { seeds: [2, 3] }), 2), [1, true]);        // a division winner seeded ahead
+  r = ctx.lmTeamRanks(teams, { inIds: new Set([3, 4]) });                                     // 4 moved in by hand
+  assert.deepStrictEqual([at(r, 4), at(r, 2)], [[2, true], [2, false]]);
+  assert.deepStrictEqual(at(ctx.lmTeamRanks([T(1, 1, 0, 9, 2), T(2, 0, 1, 5, 1)]), 2), [1, false]);   // ESPN's own order
+  assert.strictEqual(Object.keys(ctx.lmTeamRanks([T(1, 0, 0, 0), T(2, 0, 0, 0)])).length, 0);
+});
