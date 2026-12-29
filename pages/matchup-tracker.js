@@ -233,8 +233,10 @@ function lmRootScores(results, prefs) {
 const LM_ADJ_DOWN = { QB: 5, RB: 2.5, WR: 2.5, TE: 2.5, K: 2, DL: 1, LB: 1, DB: 1 };
 const LM_ADJ_UP = 3;
 // With others still to play nothing is certain, so "can flip it" = worst to best moves
-// my win % by at least this much. When he's the last one left it's simply yes or no.
-const LM_ADJ_MIN = 0.05;
+// my win % by at least this much. Kept low (1 point): $ x swing already makes a small
+// one count for little, and a higher bar split teammates in the same matchup.
+// When he's the last one left it's simply yes or no.
+const LM_ADJ_MIN = 0.01;
 
 // How far he can move from here, as [worst, best] rest-of-game points.
 function lmAdjRange(l) {

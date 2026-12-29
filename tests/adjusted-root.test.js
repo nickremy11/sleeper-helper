@@ -46,6 +46,14 @@ test('others still playing dilute him', () => {
   assert.ok(s.live && s.swing > 0.2 && s.swing < 0.6, String(s.swing));
 });
 
+test('a small swing still counts; one that moves nothing is struck', () => {
+  // Real matchup, 8:42 left in the 4th: up 16, a TE and a WR against his RB.
+  const te = P('te', 'TE', 14.816, 5.5, 0.145), wr = P('wr', 'WR', 18.013, 10, 0.145), rb = P('rb', 'RB', 27.233, 23.2, 0.145);
+  const at = now => { const my = side(now, te, wr), opp = side(189.64, rb); return [lmSwing(my, opp, te), lmSwing(my, opp, wr), lmSwing(opp, my, rb)]; };
+  for (const s of at(205.98)) assert.ok(s.live && s.swing > 0.004 && s.swing < 0.02, String(s.swing));
+  for (const s of at(240)) assert.equal(s.live, false);
+});
+
 test('best ball: stuck behind better scores = struck; a flex he can win counts', () => {
   const bb = { rosterPositions: ['WR', 'BN', 'BN'] };
   const mk = done => {
