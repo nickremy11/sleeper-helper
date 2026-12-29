@@ -400,14 +400,88 @@ function rankValue(rank, format = 'dynasty') {
   return Math.round(k.A * (Math.exp(-k.b * Math.pow(r - 1, k.c)) - Math.exp(-k.b * Math.pow(k.zero - 1, k.c))));
 }
 
+// ── Rookie boards ──
+// FantasyCalc's price for every slot of the next rookie draft, 1.01 first.
+// items: FC's dynasty list with picks in it. An individual pick ("2027 Pick 1.03")
+// is used once FC lists it; until then a slot takes its third of the round's
+// price ("2027 1st (Early)"), or the round's flat one.
+// → {year, teams, slots: [value], src: 'picks' | 'bands'} or null when no pick is priced.
+function rookiePickSlots(items, teams = 12) {
+  const years = {};
+  for (const it of (items || [])) {
+    const pos = String(it?.player?.position || '').toUpperCase();
+    if ((pos !== 'PICK' && pos !== 'PI') || !(it.value > 0)) continue;
+    const name = String(it.player.name || '');
+    const y = name.match(/\b(20\d\d)\b/)?.[1];
+    if (!y) continue;
+    const Y = years[y] = years[y] || { exact: {}, band: {} };
+    const one = name.match(/\b(\d)\.(\d\d)\b/);
+    if (one) { Y.exact[`${+one[1]}.${+one[2]}`] = it.value; continue; }
+    const rd = name.match(/\b(\d)(?:st|nd|rd|th)\b/i)?.[1];
+    if (!rd) continue;
+    const q = name.match(/\b(early|mid|late)\b/i)?.[1].toLowerCase() || 'flat';
+    (Y.band[rd] = Y.band[rd] || {})[q] = it.value;
+  }
+  const year = Object.keys(years).sort()[0];
+  if (!year) return null;
+  const { exact, band } = years[year], slots = [], third = Math.ceil(teams / 3);
+  let src = 'bands';
+  for (let r = 1; r <= 9; r++) {
+    const b = band[r] || {}, row = [];
+    for (let p = 1; p <= teams; p++) {
+      const q = p <= third ? 'early' : p > teams - third ? 'late' : 'mid';
+      const ex = exact[`${r}.${p}`];
+      if (ex != null) src = 'picks';
+      row.push(ex ?? b[q] ?? b.flat ?? b.mid ?? null);
+    }
+    if (row.every(v => v == null)) break;
+    for (const v of row) slots.push(v ?? slots[slots.length - 1] ?? 0);
+  }
+  return slots.length ? { year: +year, teams, slots, src } : null;
+}
+// Overall rookie rank → "1.03"
+function rookieSlotLabel(n, teams = 12) {
+  return `${Math.ceil(n / teams)}.${String((n - 1) % teams + 1).padStart(2, '0')}`;
+}
+
+// The rookie class in FC's list: the class of `year` when FC lists it, else the
+// newest one it has. A player's class is his NFL draft year; FC leaves that blank
+// for undrafted players, who are dated by experience instead.
+// → {year, items: [FC items, most valuable first]}
+function rookieClass(items, year) {
+  const players = (items || []).filter(it => ['QB', 'RB', 'WR', 'TE'].includes(it?.player?.position) && it.value > 0);
+  const votes = {};
+  for (const { player: p } of players) {
+    if (p.maybeDraftInfo?.year && p.maybeYoe != null) {
+      const s = p.maybeDraftInfo.year + p.maybeYoe;
+      votes[s] = (votes[s] || 0) + 1;
+    }
+  }
+  const season = +(Object.keys(votes).sort((a, b) => votes[b] - votes[a])[0] || 0);
+  const by = {};
+  for (const it of players) {
+    const p = it.player;
+    const c = p.maybeDraftInfo?.year || (season ? (p.maybeYoe == null ? season + 1 : season - p.maybeYoe) : null);
+    if (c) (by[c] = by[c] || []).push(it);
+  }
+  const big = Object.keys(by).map(Number).filter(c => by[c].length >= 5).sort((a, b) => b - a);
+  const pick = big.includes(+year) ? +year : big[0];
+  return pick ? { year: pick, items: by[pick].sort((a, b) => b.value - a.value) } : { year: null, items: [] };
+}
+
 // A tiered board's values. rows: [{player_name, tier, value?}] (picks excluded).
 // settings: {format, tier_values: {tier: value}, player_values: {name: value}}.
 // Value per player = his own custom value → his tier's custom value → auto
 // (the curve at the tier's MIDDLE overall rank — My Ranks has no order inside
 // a tier, so every player in one is worth the same).
+// A rookie board's auto is the average price of the picks the tier covers: a tier
+// holding the 3rd to 6th rookies is worth the average of 1.03–1.06. Pass
+// opts.rookiePicks (rookiePickSlots()); without it a rookie tier's auto is null.
+// Rookies past the last priced round are worth 0.
 // → {byName: {name: {value, src: 'player'|'tier'|'auto'}}, tiers: {tier: {auto, value, src, mid, count}}}
-function rankBoardValues(rows, settings = {}) {
-  const fmt = settings.format === 'redraft' ? 'redraft' : 'dynasty';
+function rankBoardValues(rows, settings = {}, opts = {}) {
+  const fmt = ['redraft', 'rookie'].includes(settings.format) ? settings.format : 'dynasty';
+  const slots = opts.rookiePicks?.slots;
   const tv = settings.tier_values || {}, pv = settings.player_values || {};
   const counts = {};
   for (const r of rows) counts[r.tier] = (counts[r.tier] || 0) + 1;
@@ -415,15 +489,22 @@ function rankBoardValues(rows, settings = {}) {
   let before = 0;
   for (const t of Object.keys(counts).map(Number).sort((a, b) => a - b)) {
     const mid = before + (counts[t] + 1) / 2;
-    const auto = rankValue(mid, fmt);
+    let auto;
+    if (fmt !== 'rookie') auto = rankValue(mid, fmt);
+    else if (!slots) auto = null;
+    else {
+      let sum = 0;
+      for (let i = before; i < before + counts[t]; i++) sum += slots[i] || 0;
+      auto = Math.round(sum / counts[t]);
+    }
     const custom = tv[t] != null && tv[t] !== '' ? +tv[t] : null;
-    tiers[t] = { auto, value: custom ?? auto, src: custom != null ? 'tier' : 'auto', mid, count: counts[t] };
+    tiers[t] = { auto, value: custom ?? auto, src: custom != null ? 'tier' : 'auto', mid, count: counts[t], from: before + 1, to: before + counts[t] };
     before += counts[t];
   }
   const byName = {};
   for (const r of rows) {
     const own = pv[r.player_name] ?? (r.value != null && r.value !== '' ? r.value : null);
-    byName[r.player_name] = own != null ? { value: +own, src: 'player' } : { value: tiers[r.tier]?.value ?? 0, src: tiers[r.tier]?.src || 'auto' };
+    byName[r.player_name] = own != null ? { value: +own, src: 'player' } : { value: tiers[r.tier] ? tiers[r.tier].value : 0, src: tiers[r.tier]?.src || 'auto' };
   }
   return { byName, tiers, format: fmt };
 }

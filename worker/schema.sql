@@ -220,7 +220,7 @@ CREATE TABLE IF NOT EXISTS user_rankings_meta (
 CREATE TABLE IF NOT EXISTS ranking_values (
   owner_user_id TEXT    NOT NULL,
   set_id        INTEGER NOT NULL DEFAULT 0,
-  format        TEXT    NOT NULL DEFAULT 'dynasty',   -- dynasty | redraft
+  format        TEXT    NOT NULL DEFAULT 'dynasty',   -- dynasty | redraft | rookie
   tier_values   TEXT    NOT NULL DEFAULT '{}',
   player_values TEXT    NOT NULL DEFAULT '{}',
   updated_at    INTEGER NOT NULL,

@@ -9,7 +9,7 @@ const vm = require('vm');
 const src = fs.readFileSync(path.join(__dirname, '..', 'pages', 'shared-core.js'), 'utf8');
 const ctx = { console, location: { hostname: 'helper.ffhistorian.com' } };
 vm.createContext(ctx);
-const E = vm.runInContext(`${src}\n;({ rankSheetParse, rankSheetSplitName, rankValue, rankBoardValues })`, ctx);
+const E = vm.runInContext(`${src}\n;({ rankSheetParse, rankSheetSplitName, rankValue, rankBoardValues, rookiePickSlots, rookieSlotLabel, rookieClass })`, ctx);
 const plain = v => JSON.parse(JSON.stringify(v));
 
 test('columns in any order, loose headers, extras ignored', () => {
@@ -78,4 +78,49 @@ test('board values: player → tier → auto, tier value at its middle rank', ()
   assert.strictEqual(v.byName.A.src, 'auto');
   assert.deepStrictEqual(plain(v.byName.D), { value: 5000, src: 'tier' });
   assert.deepStrictEqual(plain(v.byName.E), { value: 1234, src: 'player' });
+});
+
+// ── Rookie boards ──
+const pk = (name, value) => ({ player: { name, position: 'PICK' }, value });
+const BANDS = [pk('2027 1st (Early)', 5000), pk('2027 1st (Mid)', 3000), pk('2027 1st', 2900), pk('2027 1st (Late)', 2000),
+               pk('2027 2nd (Early)', 1800), pk('2027 2nd (Mid)', 1500), pk('2027 2nd (Late)', 1200), pk('2028 1st', 2300)];
+
+test('rookie pick slots: early / mid / late until picks are priced one by one', () => {
+  const b = E.rookiePickSlots(BANDS);
+  assert.strictEqual(b.year, 2027);
+  assert.strictEqual(b.src, 'bands');
+  assert.strictEqual(b.slots.length, 24);
+  assert.deepStrictEqual(plain([0, 3, 4, 7, 8, 11, 12].map(i => b.slots[i])), [5000, 5000, 3000, 3000, 2000, 2000, 1800]);
+  const x = E.rookiePickSlots([...BANDS, pk('2027 Pick 1.01', 7000), pk('2027 Pick 1.10', 2100)]);
+  assert.strictEqual(x.src, 'picks');
+  assert.deepStrictEqual(plain([0, 1, 9].map(i => x.slots[i])), [7000, 5000, 2100]);
+  assert.strictEqual(E.rookiePickSlots([]), null);
+  assert.deepStrictEqual([1, 6, 12, 13].map(n => E.rookieSlotLabel(n)), ['1.01', '1.06', '1.12', '2.01']);
+});
+
+test('rookie board: a tier covering 1.03–1.06 is worth the average of those picks', () => {
+  const picks = [6000, 5000, 4000, 3600, 3200, 2800];
+  const rookiePicks = E.rookiePickSlots(picks.map((v, i) => pk(`2027 Pick 1.0${i + 1}`, v)));
+  const rows = ['A', 'B', 'C', 'D', 'E', 'F'].map((n, i) => ({ player_name: n, tier: i < 2 ? 1 : 2 }));
+  const v = E.rankBoardValues(rows, { format: 'rookie' }, { rookiePicks });
+  assert.strictEqual(v.format, 'rookie');
+  assert.strictEqual(v.tiers[1].value, 5500);
+  assert.strictEqual(v.tiers[2].value, 3400);
+  assert.deepStrictEqual(plain([v.tiers[2].from, v.tiers[2].to]), [3, 6]);
+  assert.strictEqual(v.byName.F.value, 3400);
+  // No pick prices: no made-up value, but a typed one still counts.
+  const none = E.rankBoardValues(rows, { format: 'rookie', tier_values: { 1: 9000 } });
+  assert.strictEqual(none.byName.C.value, null);
+  assert.strictEqual(none.byName.A.value, 9000);
+});
+
+test('rookie class: the pick year when listed, else the newest class; undrafted dated by experience', () => {
+  const pl = (name, value, yoe, year) => ({ player: { name, position: 'WR', maybeYoe: yoe, maybeDraftInfo: year ? { year } : null }, value });
+  const c26 = [1, 2, 3, 4, 5].map(i => pl('R' + i, i * 100, 0, 2026)), c25 = [1, 2, 3, 4, 5, 6].map(i => pl('S' + i, i * 200, 1, 2025));
+  const now = E.rookieClass([...c25, ...c26, pl('Undrafted', 950, 0, null)], 2027);
+  assert.strictEqual(now.year, 2026);
+  assert.strictEqual(now.items[0].player.name, 'Undrafted');
+  assert.strictEqual(now.items.length, 6);
+  const c27 = [1, 2, 3, 4, 5].map(i => pl('T' + i, i * 300, null, null));
+  assert.strictEqual(E.rookieClass([...c25, ...c26, ...c27], 2027).year, 2027);
 });
