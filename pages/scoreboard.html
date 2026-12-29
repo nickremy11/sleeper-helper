@@ -187,7 +187,9 @@
 .lm-gold { --medal: #dba630; --medal-ink: #2a1c00; }
 .lm-bronze { --medal: #a3602c; --medal-ink: #fff; }
 .mnm-mu.lm-gold, .mnm-mu.lm-bronze { border: 2px solid var(--medal); border-radius: 6px; padding: 0 10px 10px; margin: 10px 0; overflow: hidden; }
-.lm-medal { background: var(--medal); color: var(--medal-ink); margin: 0 -10px 8px; padding: 4px 10px; text-align: center; font-family: var(--font-display), serif; font-size: 0.75rem; letter-spacing: 0.1em; text-transform: uppercase; }
+.lm-medal { background: var(--medal); color: var(--medal-ink); margin: 0 -10px 8px; padding: 3px 10px; display: flex; align-items: center; justify-content: center; gap: 8px; font-family: var(--font-display), serif; font-size: 0.75rem; letter-spacing: 0.1em; text-transform: uppercase; }
+/* The medal is the banner's own colour, so it sits on a cream disc (both themes) */
+.lm-medal-ic { flex-shrink: 0; width: 24px; height: 24px; border-radius: 50%; background: #fbf5e6; display: flex; align-items: center; justify-content: center; font-size: 0.95rem; line-height: 1; letter-spacing: 0; }
 .lm-pays { font-weight: 700; margin-left: 4px; white-space: nowrap; }
 /* Click-in lineup view: both sides, slot by slot */
 .lm-row { cursor: pointer; border-radius: 2px; }
@@ -979,9 +981,9 @@ function lmThirdPays(lg) {
 // its winner says how much; the ledger is optional, so it's just the banner without it.
 function lmMedalHtml(r) {
   if (!r.medal) return '';
-  if (r.medal === 'gold') return '<div class="lm-medal">🏆 Championship</div>';
+  if (r.medal === 'gold') return '<div class="lm-medal"><span class="lm-medal-ic" aria-hidden="true">🏆</span>Championship</div>';
   const pays = lmThirdPays(r.lg);
-  return `<div class="lm-medal">🥉 3rd Place Game${pays > 0 ? ` <span class="lm-pays" title="The winner is paid ${roiMoney(pays)} (your ROI Tracker payouts)">($) ${roiMoney(pays)}</span>` : ''}</div>`;
+  return `<div class="lm-medal"><span class="lm-medal-ic" aria-hidden="true">🥉</span><span>3rd Place Game${pays > 0 ? ` <span class="lm-pays" title="The winner is paid ${roiMoney(pays)} (your ROI Tracker payouts)">($) ${roiMoney(pays)}</span>` : ''}</span></div>`;
 }
 
 function lmRowHtml(r) {
