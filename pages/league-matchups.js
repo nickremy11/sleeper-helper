@@ -503,3 +503,26 @@ function lmOptimalSide(m, r, fracs, unavail) {
 const lmPosNorm = s => ({ DE: 'DL', DT: 'DL', CB: 'DB', S: 'DB', DST: 'DEF' })[String(s).toUpperCase()] || String(s).toUpperCase();
 
 const lmEspnSlotRank = id => { const i = LM_ESPN_ORDER.indexOf(Number(id)); return i < 0 ? 99 : i; };
+
+// ── Root scores, full week or adjusted ────────────────────────────────────────
+// Once only Sunday night / Monday games are left, the score can count just the matchups
+// a player can still change (lmAdjustedRoots). One switch, saved in this browser and
+// shared by Root For Me and the Scoreboard, so the two never show different numbers.
+function lmAdjAvailable() {
+  return typeof lmLateWeek === 'function' && !!S.mnmProj && lmLateWeek(S.nflGames, g => mnmRemainingFrac(g, Date.now()));
+}
+function lmAdjWanted() { try { return localStorage.getItem('rfm_adjusted') !== '0'; } catch { return true; } }
+function lmAdjSet(on) { try { localStorage.setItem('rfm_adjusted', on ? '1' : '0'); } catch {} }
+const lmAdjOn = () => lmAdjWanted() && lmAdjAvailable();
+
+function lmRootsNow(results, prefs) {
+  const full = lmRootScores(results, prefs);
+  if (!lmAdjOn()) return full;
+  const fracs = lmGameFrac();
+  // No matchup_id = no opponent this week (points-only), so there's no game to swing.
+  const adj = lmAdjustedRoots(results, prefs, r => ({
+    my: lmSide(r.myMatchup, r, fracs),
+    opp: r.oppMatchup && r.myMatchup.matchup_id !== null ? lmSide(r.oppMatchup, r, fracs) : null,
+  }));
+  return { ...full, ...adj };
+}

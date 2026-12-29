@@ -243,6 +243,18 @@ details.leagues-details[open] > summary .leagues-toggle { transform: rotate(90de
 .detail-league-val { color: var(--gold-light); }
 .detail-none { font-family: var(--font-body), serif; font-style: italic; font-size: 0.85rem; color: var(--brown-light); }
 
+/* Adjusted score: matchups he can't change any more */
+.detail-league-swing { color: var(--card-text); font-size: 0.82rem; font-weight: 600; }
+.detail-league.dead > span:first-child, .detail-league.dead .detail-league-val { text-decoration: line-through; }
+.detail-league.dead { opacity: 0.6; }
+.root-none { background: var(--c-grey); }
+
+/* ── FULL WEEK / ADJUSTED SWITCH ── */
+.rfm-adj { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; margin: 0 0 18px;
+  font-family: var(--font-body), serif; font-size: 0.85rem; color: var(--brown-light); }
+.rfm-adj-lbl { font-family: var(--font-display), serif; font-size: 0.65rem; letter-spacing: 0.18em; text-transform: uppercase; }
+.rfm-adj-note { font-style: italic; flex: 1 1 320px; }
+
 /* ── PLAYERS SECTION ── */
 details.players-outer > summary {
   display: flex; align-items: center; gap: 12px;
@@ -372,6 +384,7 @@ details.pos-group[open] > summary .pos-group-toggle { transform: rotate(90deg); 
       </label>
       <button class="load-btn" id="load-btn" onclick="refreshScores()" disabled>↻ Refresh</button>
     </div>
+    <div class="rfm-adj" id="rfm-adj" style="display:none"></div>
     <p class="rfm-moved">Live scores and win % for every matchup are on the <a href="/scoreboard">Scoreboard →</a></p>
   </div>
 
@@ -401,8 +414,8 @@ details.pos-group[open] > summary .pos-group-toggle { transform: rotate(90deg); 
 <script src="/shared-core.js?v=20261209"></script>
 <script src="/shared-utils.js?v=20261222"></script>
 <script src="/miracle.js?v=20261221"></script>
-<script src="/matchup-tracker.js?v=20261223"></script>
-<script src="/league-matchups.js?v=20261228"></script>
+<script src="/matchup-tracker.js?v=20261228c"></script>
+<script src="/league-matchups.js?v=20261228c"></script>
 <script>
 // ── Constants ─────────────────────────────────────────────────────────────────
 const API = SH_API;
@@ -590,6 +603,7 @@ async function loadMatchups() {
   S.refreshing = false;
   S.loadedWeek = null;
   rfmBarDraw('Loading…');
+  rfmAdjDraw();
 
   const gamesSection = document.getElementById('games-section');
   gamesSection.style.display = '';
@@ -774,12 +788,12 @@ function processGames() {
         p.myCount++;
         p.myValue += pref.value;
         const pts = myMatchup.players_points?.[pid] ?? 0;
-        p.myLeagues.push({ name: league.name, value: pref.value, points: pts });
+        p.myLeagues.push({ id: league.league_id, name: league.name, value: pref.value, points: pts });
       } else {
         p.oppCount++;
         p.oppValue += pref.value;
         const pts = oppMatchup?.players_points?.[pid] ?? 0;
-        p.oppLeagues.push({ name: league.name, value: pref.value, points: pts });
+        p.oppLeagues.push({ id: league.league_id, name: league.name, value: pref.value, points: pts });
       }
     };
 
@@ -801,11 +815,22 @@ function processGames() {
     }
   }
 
-  // Root scores: the shared definition (matchup-tracker.js), so the Scoreboard's
-  // chips read exactly what these game cards do.
-  const roots = lmRootScores(S.matchupResults, S.prefs);
+  // Root scores: the shared definition (league-matchups.js), so the Scoreboard's
+  // chips read exactly what these game cards do. Adjusted (Sunday night on): a player
+  // with game left also gets his swing per league, and null when he can't change any.
+  const roots = lmRootsNow(S.matchupResults, S.prefs);
   for (const gd of Object.values(gameData)) {
-    for (const p of Object.values(gd.players)) p.rootScore = roots[p.pid]?.score ?? 50;
+    for (const p of Object.values(gd.players)) {
+      const x = roots[p.pid];
+      p.rootScore = x ? x.score : 50;
+      if (!x?.adj) continue;
+      p.adj = x;
+      for (const l of p.myLeagues) l.swing = x.leagues[l.id]?.my || { swing: 0, live: false };
+      for (const l of p.oppLeagues) l.swing = x.leagues[l.id]?.opp || { swing: 0, live: false };
+      const order = (a, b) => b.swing.live - a.swing.live || b.value * b.swing.swing - a.value * a.swing.swing || b.swing.swing - a.swing.swing;
+      p.myLeagues.sort(order);
+      p.oppLeagues.sort(order);
+    }
   }
 
   return Object.entries(gameData)
@@ -813,9 +838,40 @@ function processGames() {
     .sort((a, b) => new Date(a.game.kickoff) - new Date(b.game.kickoff));
 }
 
+// The Full week / Adjusted switch: only there once Sunday night + Monday are all that's left.
+function rfmAdjDraw() {
+  const el = document.getElementById('rfm-adj');
+  if (!el) return;
+  const can = S.loadedWeek != null && lmAdjAvailable();
+  el.style.display = can ? '' : 'none';
+  if (!can) return;
+  const on = lmAdjWanted();
+  el.innerHTML = `<span class="rfm-adj-lbl">Score</span>
+    ${[[true, 'Adjusted'], [false, 'Full week']].map(([v, l]) => `<button class="mrg-pill${on === v ? ' on' : ''}" aria-pressed="${on === v}" onclick="rfmSetAdj(${v})">${l}</button>`).join('')}
+    <span class="rfm-adj-note">${on
+      ? 'Only matchups he can still change, weighted by $ and by how much his night moves your win %. The rest are struck through.'
+      : 'Every matchup counts by its $, including ones already decided.'}</span>`;
+}
+function rfmSetAdj(on) {
+  lmAdjSet(on);
+  rfmKeepOpen(() => { renderGameCards(); renderPlayersSection(); });
+}
+
+// league-matchups.js prices each side with this page's names.
+function mnmName(pid) {
+  const p = S.playerMap[pid];
+  return p?.full_name || p?.last_name || pid;
+}
+
+// The filled number, or a grey dash when no matchup left can turn on him.
+const rootChipHtml = (score, cls) => score == null
+  ? `<span class="${cls} root-none" title="No matchup left that he can change">–</span>`
+  : `<span class="${cls}" style="background:${rootColor(score)}">${score}</span>`;
+
 // ── Render Game Cards ─────────────────────────────────────────────────────────
 function renderGameCards() {
   const container  = document.getElementById('games-container');
+  rfmAdjDraw();
   S.processedGames = processGames();
   const processed  = S.processedGames;
 
@@ -902,13 +958,12 @@ function byPos(a, b) {
   const ra = POS_RANK[a.player.position?.toUpperCase()] ?? 99;
   const rb = POS_RANK[b.player.position?.toUpperCase()] ?? 99;
   if (ra !== rb) return ra - rb;
-  return b.rootScore - a.rootScore; // higher root score first within same position
+  return (b.rootScore ?? -1) - (a.rootScore ?? -1); // higher root score first within same position
 }
 
 function playerRowHtml(p, side, gameKey) {
   const pos   = (p.player.position || '').toUpperCase();
   const count = side === 'my' ? p.myCount : p.oppCount;
-  const color = rootColor(p.rootScore);
   const posClass = `pos-${pos.toLowerCase()}`;
 
   return `
@@ -917,7 +972,7 @@ function playerRowHtml(p, side, gameKey) {
       <span class="player-pos">${pos || '—'}</span>
       <span class="player-name">${esc(p.player.full_name || p.player.last_name || p.pid)}
         <span class="player-count">(x${count})</span></span>
-      <span class="root-chip" style="background:${color}">${p.rootScore}</span>
+      ${rootChipHtml(p.rootScore, 'root-chip')}
     </div>
   `;
 }
@@ -925,16 +980,18 @@ function playerRowHtml(p, side, gameKey) {
 // ── Build Detail HTML (shared) ────────────────────────────────────────────────
 function buildDetailHtml(p, pid) {
   const total = p.myValue + p.oppValue;
-  const color = rootColor(p.rootScore);
-  const pct   = total > 0
+  const pct   = p.adj
+    ? (p.rootScore == null ? "Can't change any of these matchups now" : `${p.rootScore}% of what he can still swing — ${scoreLabel(p.rootScore)}`)
+    : total > 0
     ? `${p.rootScore}% of total value — ${scoreLabel(p.rootScore)}`
     : p.myCount > 0 ? 'On my side only' : 'On opponents\' side only';
 
   const leagueRow = l => `
-    <div class="detail-league">
+    <div class="detail-league${l.swing && !l.swing.live ? ' dead' : ''}"${l.swing && !l.swing.live ? ' title="Out of his reach: he can\'t change who wins this one"' : ''}>
       <span>${esc(l.name)}</span>
       <span class="detail-league-right">
         <span class="detail-league-pts">${(l.points || 0).toFixed(1)} pts</span>
+        ${l.swing?.live ? `<span class="detail-league-swing" title="How much your win % moves between a good and a bad night from him">${l.swing.swing < 0.01 ? '&lt;1' : Math.round(l.swing.swing * 100)}% swing</span>` : ''}
         <span class="detail-league-val">$${l.value}</span>
       </span>
     </div>`;
@@ -946,16 +1003,16 @@ function buildDetailHtml(p, pid) {
     <div class="player-detail">
       <div class="detail-name">${esc(p.player.full_name || p.player.last_name || pid)}</div>
       <div class="detail-score-line">
-        <span class="detail-root-chip" style="background:${color}">${p.rootScore}</span>
+        ${rootChipHtml(p.rootScore, 'detail-root-chip')}
         <span class="detail-score-label">${pct}</span>
       </div>
       <div class="detail-cols">
         <div>
-          <div class="detail-section-label">My leagues (${p.myCount})</div>
+          <div class="detail-section-label">My leagues (${p.adj ? `${p.adj.mine} of ${p.myCount}` : p.myCount})</div>
           ${mySection}
         </div>
         <div>
-          <div class="detail-section-label">Opponents' leagues (${p.oppCount})</div>
+          <div class="detail-section-label">Opponents' leagues (${p.adj ? `${p.adj.theirs} of ${p.oppCount}` : p.oppCount})</div>
           ${oppSection}
         </div>
       </div>
@@ -1024,7 +1081,7 @@ function renderPlayersSection() {
   const html = buckets.map(bucket => {
     const players = allPlayers
       .filter(p => bucket.test((p.player.position || '').toUpperCase()))
-      .sort((a, b) => b.rootScore - a.rootScore);
+      .sort((a, b) => (b.rootScore ?? -1) - (a.rootScore ?? -1));
 
     if (!players.length) return '';
     totalShown += players.length;
@@ -1032,14 +1089,13 @@ function renderPlayersSection() {
     const rows = players.map(p => {
       const pos      = (p.player.position || '').toUpperCase();
       const posClass = `pos-${pos.toLowerCase()}`;
-      const color    = rootColor(p.rootScore);
       const teamStr  = p.player.team ? ` · ${p.player.team}` : '';
       return `
         <div class="player-row ${posClass}" id="ps-pr-${p.pid}"
              onclick="togglePlayerSectionDetail('${p.pid}', '${p.gameKey}')">
           <span class="player-pos">${pos || '—'}</span>
           <span class="player-name">${esc(p.player.full_name || p.player.last_name || p.pid)}<span class="player-count">${esc(teamStr)}</span></span>
-          <span class="root-chip" style="background:${color}">${p.rootScore}</span>
+          ${rootChipHtml(p.rootScore, 'root-chip')}
         </div>
         <div id="ps-detail-${p.pid}"></div>
       `;

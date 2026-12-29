@@ -59,6 +59,7 @@ function lmLine({ pid, name, pts, proj, pos, poss, f, out, live }) {
   const isLive = live ?? (f > 0 && f < 1);
   return {
     pid, name, pos: P, poss: [...new Set([P, ...(poss || []).map(lmPos)])], pts: now, rest, sd, f, expFinal: now + rest, out: !!out,
+    expected,                               // his full-game projection (0 when Out)
     live: !out && f > 0 && isLive,          // on the field now
     toGo: !out && f > 0 && !isLive,         // game still to kick off
     left: !out && f > 0 && expected > 0,
@@ -221,7 +222,119 @@ function lmRootScores(results, prefs) {
   return out;
 }
 
-const api = { LM_TIERS, lmPhi, lmLine, lmFillOptimal, lmBestLineup, lmProjectSide, lmTier, lmEvaluate, lmMedianOdds, lmSummary, lmRootScores };
+// ── Adjusted root score (Sunday night on) ─────────────────────────────────────
+// Late in the week most matchups are over, or beyond any one player. The adjusted
+// score is the same share as lmRootScores, but each matchup weighs $ × SWING: how far
+// my win % moves between him beating his median and falling short of it. A matchup he
+// can't flip inside his realistic range counts for nothing (struck through on the page).
+//
+// The range is the user's: at worst he LOSES a few points from here (-2.5 RB/WR/TE, -5
+// QB), at best he finishes on 3x his projection (scaled to the game he has left).
+const LM_ADJ_DOWN = { QB: 5, RB: 2.5, WR: 2.5, TE: 2.5, K: 2, DL: 1, LB: 1, DB: 1 };
+const LM_ADJ_UP = 3;
+// With others still to play nothing is certain, so "can flip it" = worst to best moves
+// my win % by at least this much. When he's the last one left it's simply yes or no.
+const LM_ADJ_MIN = 0.05;
+
+// How far he can move from here, as [worst, best] rest-of-game points.
+function lmAdjRange(l) {
+  // A D/ST opens on a shutout's bonus and gives it back: down to about -5 on the night.
+  const down = l.pos === 'DEF' ? Math.min(14, Math.max(0, l.pts + 5)) : (LM_ADJ_DOWN[l.pos] ?? 2.5);
+  return [-down, LM_ADJ_UP * l.expected * l.f];
+}
+
+// One player's swing in one matchup. `side` is the lmProjectSide() he plays on, `other`
+// the one he plays against; `best` = {rosterPositions} in best ball. The result is
+// about his own side's win %, which moves mine by the same amount either way.
+// → {swing, live}
+function lmSwing(side, other, line, best) {
+  if (!line || line.f <= 0 || !(line.sd > 0)) return { swing: 0, live: false };
+  // Margin at his final x, and the spread of everyone else still playing.
+  let marginAt, sdRest;
+  if (best) {
+    // A re-picked lineup is worth max(without him, with him in it), so two picks say it all.
+    const sum = ls => ls.reduce((s, l) => s + l.expFinal, 0);
+    const vr = ls => ls.reduce((s, l) => s + (l === line ? 0 : l.sd * l.sd), 0);
+    const others = side.lines.filter(l => l !== line);
+    const without = lmBestLineup(others, best.rosterPositions);
+    const forced = { ...line, expFinal: 1e6 };
+    const withHim = lmBestLineup([...others, forced], best.rosterPositions);
+    const t0 = sum(without);
+    const inIt = withHim.includes(forced);
+    const rest = withHim.filter(l => l !== forced), t1 = sum(rest);
+    marginAt = x => Math.max(t0, inIt ? t1 + x : -Infinity) - other.proj;
+    sdRest = x => Math.sqrt(vr(inIt && t1 + x > t0 ? rest : without) + other.sd * other.sd);
+  } else {
+    const base = side.proj - other.proj - line.expFinal;
+    const sd = Math.sqrt(Math.max(0, side.sd * side.sd - line.sd * line.sd) + other.sd * other.sd);
+    marginAt = x => base + x;
+    sdRest = () => (sd < 1e-6 ? 0 : sd);
+  }
+  const winAt = x => {
+    const m = marginAt(x), sd = sdRest(x);
+    return sd > 0 ? lmPhi(m / sd) : (m > 1e-9 ? 1 : m < -1e-9 ? 0 : 0.5);
+  };
+  const [lo, hi] = lmAdjRange(line);
+  if (winAt(line.pts + hi) - winAt(line.pts + lo) < LM_ADJ_MIN) return { swing: 0, live: false };
+  let up = 0, down = 0, w = 0;
+  for (let z = 0.025; z < 4; z += 0.05) {
+    const pdf = Math.exp(-z * z / 2);
+    const at = k => winAt(line.pts + Math.max(lo, Math.min(hi, line.rest + k * line.sd)));
+    up += pdf * at(z); down += pdf * at(-z); w += pdf;
+  }
+  // Possible but a real long shot still counts for a sliver, so it can break a tie.
+  return { swing: Math.max(0.001, (up - down) / w), live: true };
+}
+
+// `sidesOf(r)` → {my, opp} as lmProjectSide() returns them (opp null = no opponent).
+// Only players with game left are returned; anyone finished keeps his full-week score.
+// → {pid: {score, mine, theirs, adj: true, leagues: {lgId: {my?: {swing, live}, opp?: …}}}}
+//   score null = no matchup left that he can change.
+function lmAdjustedRoots(results, prefs, sidesOf) {
+  const acc = {};
+  for (const r of results || []) {
+    if (r.bye || r.out) continue;
+    const lgId = r.league?.league_id, pref = prefs?.[lgId];
+    if (!pref?.contender) continue;
+    const { my, opp } = sidesOf(r) || {};
+    const best = r.league?.settings?.best_ball === 1 ? { rosterPositions: r.league.roster_positions } : null;
+    const add = (side, other, key) => {
+      for (const l of side?.lines || []) {
+        if (!l.pid || l.f <= 0) continue;
+        const a = acc[l.pid] || (acc[l.pid] = { mineV: 0, theirsV: 0, mineS: 0, theirsS: 0, mine: 0, theirs: 0, leagues: {} });
+        const s = other ? lmSwing(side, other, l, best) : { swing: 0, live: false };
+        (a.leagues[lgId] || (a.leagues[lgId] = {}))[key] = s;
+        if (!s.live) continue;
+        const v = (+pref.value || 0) * s.swing;
+        if (key === 'my') { a.mine++; a.mineV += v; a.mineS += s.swing; } else { a.theirs++; a.theirsV += v; a.theirsS += s.swing; }
+      }
+    };
+    add(my, opp, 'my');
+    add(opp, my, 'opp');
+  }
+  const out = {};
+  for (const [pid, a] of Object.entries(acc)) {
+    // No $ on any matchup still live → swing alone decides.
+    const [m, t] = a.mineV + a.theirsV > 0 ? [a.mineV, a.theirsV] : [a.mineS, a.theirsS];
+    out[pid] = { score: m + t > 0 ? Math.round(m / (m + t) * 100) : null, mine: a.mine, theirs: a.theirs, adj: true, leagues: a.leagues };
+  }
+  return out;
+}
+
+// True once every game still to finish is Sunday night's or later (7pm Eastern on).
+// `fracOf(game)` = share of the game left.
+function lmLateWeek(games, fracOf) {
+  const left = (games || []).filter(g => fracOf(g) > 0);
+  return left.length > 0 && left.every(g => {
+    const k = new Date(g.kickoff);
+    if (isNaN(k)) return false;
+    const [day, hour] = ['weekday', 'hour'].map(t => new Intl.DateTimeFormat('en-US',
+      { timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', hourCycle: 'h23' }).formatToParts(k).find(x => x.type === t).value);
+    return day === 'Mon' || day === 'Tue' || (day === 'Sun' && +hour >= 19);
+  });
+}
+
+const api = { LM_TIERS, lmPhi, lmLine, lmFillOptimal, lmBestLineup, lmProjectSide, lmTier, lmEvaluate, lmMedianOdds, lmSummary, lmRootScores, lmSwing, lmAdjustedRoots, lmLateWeek };
 Object.assign(root, api);
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
