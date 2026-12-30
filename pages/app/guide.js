@@ -31,6 +31,8 @@ const GUIDE = [
   { title: 'Trades', note: 'Finding, weighing and sending trades.', items: [
     { name:'Open Trades',      tab:'trades',
       desc:'Every pending trade offer across every league in one list, with real player names instead of ID numbers. Open one in the Trade Analyzer to weigh it, change it and send a counter.' },
+    { name:'Trade History',    tab:'tradehistory', espn:true,
+      desc:'Every trade you have completed, in every league and season, or only the ones with one manager. Traded picks show who they became, and dynasty trades show each side’s FantasyCalc value on the day and today.' },
     { name:'Find a Trade · By position', tab:'scout', espn:true,
       desc:"Scout every league for trade openings — where you're contending and someone's rebuilding, or who's stacked at a position. Leagues past their trade deadline are left out of all three Find a Trade tools." },
     { name:'Find a Trade · By player',   tab:'offers', write:'Sends trades',

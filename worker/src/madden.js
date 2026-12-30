@@ -140,7 +140,7 @@ export const MADDEN_TOOLS = [
       opponent:  { type: 'string', enum: ['rebuilder', 'contender', 'either'], description: 'Dynasty: which kind of opponent to search' },
     }, ['position']),
   fn('link_to', "A link to one of the site's tools, optionally for one league.",
-    { page: { type: 'string', enum: ['league_analyzer', 'trade_analyzer', 'league_summaries', 'lineups', 'waivers', 'players', 'open_trades', 'scoreboard', 'root_for_me', 'mass_offers'] }, league: LEAGUE }, ['page']),
+    { page: { type: 'string', enum: ['league_analyzer', 'trade_analyzer', 'league_summaries', 'lineups', 'waivers', 'players', 'open_trades', 'trade_history', 'scoreboard', 'root_for_me', 'mass_offers'] }, league: LEAGUE }, ['page']),
 ];
 const TOOL_NAMES = new Set(MADDEN_TOOLS.map(t => t.function.name));
 

@@ -119,6 +119,25 @@ a.row-link:hover { color: var(--gold-light); }
 .trade-sides { display: grid; grid-template-columns: 1fr 24px 1fr; gap: 8px; align-items: start; margin-top: 12px; }
 .trade-side-lbl { font-family: var(--font-display), serif; font-size: 0.64rem; letter-spacing: 0.18em; text-transform: uppercase; color: var(--gold); margin-bottom: 6px; }
 .trade-arrow { display: flex; align-items: center; justify-content: center; color: var(--brown-light); padding-top: 18px; font-size: 1.1rem; }
+.th-intro { font-family: var(--font-body), serif; font-style: italic; color: var(--brown-light); font-size: 0.95rem; margin-bottom: 12px; }
+.th-form, .th-bar, .th-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.th-form { margin-bottom: 20px; align-items: stretch; }
+.th-vs { align-self: center; }
+.th-form .search-input { width: 240px; max-width: 100%; }
+.th-me { display: inline-block; cursor: default; }
+.th-vs { font-family: var(--font-display), serif; font-size: 0.7rem; color: var(--brown-light); }
+.th-bar { margin-bottom: 12px; }
+.th-bar .search-input { width: 230px; max-width: 100%; }
+.th-count { font-family: var(--font-display), serif; font-size: 0.85rem; color: var(--gold-ink); margin-right: auto; }
+.th-note { font-size: 0.88rem; color: var(--c-amber); margin-bottom: 10px; }
+.th-date { margin-left: auto; font-size: 0.85rem; color: var(--brown-light); }
+.th-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-top: 12px; }
+.th-side { padding: 8px 12px; border-left: 3px solid var(--rule); }
+.th-side.win { border-left-color: var(--c-green); }
+.th-side.lose { border-left-color: var(--c-red); }
+.th-val { margin-top: 8px; font-size: 0.82rem; color: var(--brown-light); }
+.th-delta.up { color: var(--c-green); }
+.th-delta.down { color: var(--c-red); }
 .trade-player { font-family: var(--font-body), serif; font-size: 0.95rem; color: var(--parchment); padding: 2px 0; border-bottom: 1px dashed rgba(var(--tint),0.07); }
 .trade-pick   { font-family: var(--font-body), serif; font-size: 0.95rem; color: var(--gold-light); padding: 2px 0; border-bottom: 1px dashed rgba(var(--tint),0.07); }
 .dir-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; flex-shrink: 0; vertical-align: middle; }
@@ -1120,7 +1139,7 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 
 </div>
 
-<script src="/shared-nav.js?v=20261204"></script>
+<script src="/shared-nav.js?v=20261230"></script>
 <script src="/shared-auth.js?v=20261212"></script>
 <script src="/shared-core.js?v=20261209"></script>
 <script src="/shared-utils.js?v=20261223"></script>
@@ -1131,8 +1150,10 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 <!-- Before core.js on purpose: it defines loadEspnLeagues/loadOneEspnLeague too, and the app's must win. -->
 <script src="/league-matchups.js?v=20261230"></script>
 <script src="/playoff-money.js?v=20261225"></script>
-<script src="/app/core.js?v=20261223d"></script>
+<script src="/app/core.js?v=20261230"></script>
 <script src="/app/trades.js?v=20261216"></script>
+<script src="/trade-history.js?v=20261230"></script>
+<script src="/app/trade-history.js?v=20261230"></script>
 <script src="/app/mass-offers.js?v=20261222"></script>
 <script src="/app/player-finder.js?v=20261125"></script>
 <script src="/app/waivers.js?v=20261223e"></script>
@@ -1141,13 +1162,13 @@ a.row-link.ls-contender-name { color: var(--cream); font-weight: 700 !important;
 <script src="/app/lineups.js?v=20261222a"></script>
 <script src="/app/ranks-grid.js?v=20261216f"></script>
 <script src="/app/roi.js?v=20261225c"></script>
-<script src="/app/guide.js?v=20261223c"></script>
+<script src="/app/guide.js?v=20261230"></script>
 <script src="/app/drafts.js?v=20261209"></script>
 <script src="/app/rostership.js?v=20261125"></script>
 <script src="/app/league-summaries.js?v=20261225c"></script>
 <script src="/app/trade-partners.js?v=20261216"></script>
 <script src="/app/scout.js?v=20261216"></script>
-<script src="/app/madden.js?v=20261209"></script>
+<script src="/app/madden.js?v=20261230"></script>
 <script src="/app/home.js?v=20261223a"></script>
 <script src="/app/init.js?v=20261225"></script>
 </body>

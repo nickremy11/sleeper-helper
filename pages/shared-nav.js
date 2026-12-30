@@ -23,6 +23,7 @@ const SH_NAV = [
   ] },
   { id: 'trades', label: 'Trades', items: [
     { label: 'Open Trades',    tab: 'trades' },
+    { label: 'Trade History',  tab: 'tradehistory' },
     { label: 'Find a Trade',   tab: 'findtrade', also: ['scout', 'offers', 'partners'] },
     { label: 'Trade Analyzer', href: '/trade-analyzer', newTab: true },
   ] },

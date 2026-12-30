@@ -207,11 +207,11 @@ const publicSettings = (env, row) => ({
 });
 
 // The leagues (and this user's team in each) for some seasons.
-async function discover(env, userId, seasons) {
+async function findLeagues(env, userId, seasons) {
   const keys = [];
   for (const s of seasons) keys.push(await gameIdFor(env, userId, s).catch(() => null));
   const gk = keys.filter(Boolean).join(',');
-  if (!gk) return [];
+  if (!gk) return null;
   const [lg, tm] = await Promise.all([
     yget(env, userId, `/users;use_login=1/games;game_keys=${gk}/leagues`),
     yget(env, userId, `/users;use_login=1/games;game_keys=${gk}/teams`),
@@ -221,7 +221,12 @@ async function discover(env, userId, seasons) {
     const lk = String(t.team_key).split('.t.')[0];
     teamOf[lk] = { team_id: teamIdOf(t.team_key), team_name: String(t.name || '') };
   }
-  const found = yahooUserLeagues(lg).map(l => ({ ...l, ...(teamOf[l.league_key] || {}) }));
+  return yahooUserLeagues(lg).map(l => ({ ...l, ...(teamOf[l.league_key] || {}) }));
+}
+// …saved as this account's list for those seasons.
+async function discover(env, userId, seasons) {
+  const found = await findLeagues(env, userId, seasons);
+  if (!found) return [];
   const row = await getRow(env, userId);
   const keep = row ? JSON.parse(row.leagues || '[]').filter(l => !seasons.includes(+l.season)) : [];
   await saveRow(env, userId, { leagues: JSON.stringify([...keep, ...found]) });
@@ -374,6 +379,52 @@ async function draftResource(env, ctx, res) {
   throw new YahooError('Unknown resource', 404);
 }
 
+// A season's completed trades as Sleeper transactions.
+async function seasonTrades(env, ctx) {
+  const idx = await getYahooIdx(env);
+  const ttl = past(ctx) ? TTL.tradesPast : TTL.trades;
+  const [tx, dr] = await Promise.all([
+    cached(env, ctx.userId, kv(ctx, 'trades'), `/league/${ctx.lkey}/transactions;type=trade`, ttl),
+    cached(env, ctx.userId, kv(ctx, 'draft'), `/league/${ctx.lkey}/draftresults`, past(ctx) ? TTL.draftPast : TTL.draft).catch(() => null),
+  ]);
+  const { L } = await leagueBase(env, ctx);
+  const draft = yahooDraft({ season: ctx.season, lid: ctx.lid, league: L, draftResults: dr?.league?.draft_results?.draft_result });
+  return yahooTrades({ idx, transactions: tx.league?.transactions?.transaction, season: ctx.season,
+                       slotToRoster: draft.slot_to_roster_id });
+}
+
+// ── Trade History (League Assist) ─────────────────────────────────────────────
+// Every league season this account was in, with its team that year; kept a day.
+const HISTORY_FROM = 2015;
+async function mySeasons(env, userId) {
+  const row = await getRow(env, userId);
+  if (!yahooAvailable(env) || !row?.refresh) return [];
+  const k = `yh:myseasons:${userId}:${row.guid || ''}`;
+  let found = await env.SLEEPER_KV.get(k, 'json').catch(() => null);
+  if (!found) {
+    const seasons = [];
+    for (let y = nflSeason(); y >= HISTORY_FROM; y--) seasons.push(y);
+    found = await findLeagues(env, userId, seasons) || [];
+    if (found.length) await env.SLEEPER_KV.put(k, JSON.stringify(found), { expirationTtl: 86400 });
+  }
+  const hidden = new Set(JSON.parse(row.hidden || '[]'));
+  return found.filter(l => l.team_id != null && !hidden.has(`${l.season}_${l.id}`));
+}
+// One of those seasons: {trades, owners: {roster_id: {id, co, name, team}}, me}.
+async function tradeHistory(env, user, key) {
+  const k = parseYahooKey(key);
+  const entry = k && (await mySeasons(env, user.user_id)).find(l => String(l.id) === k.lid && +l.season === k.season);
+  if (!entry) throw new YahooError('That Yahoo league isn’t on your account', 403);
+  const ctx = await leagueCtxFor(env, user, key, { anyLeague: true, gameId: entry.game_id });
+  const [trades, users] = await Promise.all([seasonTrades(env, ctx), resource(env, ctx, 'users', null, null)]);
+  const owners = {};
+  for (const u of users) {
+    const guid = u.metadata?.yahoo_guid;
+    owners[parseInt(u.user_id.split(':')[2], 10)] = { id: guid ? `yh:${guid}` : u.user_id, co: [], name: u.display_name || '', team: u.metadata?.team_name || '' };
+  }
+  return { trades, owners, me: Number(entry.team_id) };
+}
+
 // ── Router ────────────────────────────────────────────────────────────────────
 export async function handleYahooAuth(request, env, url, p) {
   if (p === '/yahoo/start') return yahooStart(request, env, url);
@@ -416,6 +467,13 @@ export async function handleYahoo(request, env, url) {
         return json(request, publicSettings(env, null));
       }
     }
+
+    if (p === '/history' && request.method === 'GET') {
+      const list = await mySeasons(env, user.user_id);
+      return json(request, { seasons: list.map(l => ({ league_id: `yh_${l.season}_${l.id}`, season: +l.season, name: l.name })) });
+    }
+    m = p.match(/^\/history\/(yh_\d{4}_\d+)$/);
+    if (m && request.method === 'GET') return json(request, await tradeHistory(env, user, m[1]), 200, { 'Cache-Control': 'private, max-age=300' });
 
     if (p === '/discover' && request.method === 'POST') {
       if (!yahooAvailable(env)) return json(request, { error: 'Yahoo isn’t set up yet' }, 503);
@@ -507,17 +565,6 @@ export async function yahooForRecordBook(env, user, op, key, res, arg) {
   const ctx = await leagueCtxFor(env, user, key, { anyLeague: true });
   if (op === 'league') return resource(env, ctx, res || null, arg, null);
   if (op === 'draft') return draftResource(env, ctx, res || null);
-  if (op === 'trades') {
-    const idx = await getYahooIdx(env);
-    const ttl = past(ctx) ? TTL.tradesPast : TTL.trades;
-    const [tx, dr] = await Promise.all([
-      cached(env, ctx.userId, kv(ctx, 'trades'), `/league/${ctx.lkey}/transactions;type=trade`, ttl),
-      cached(env, ctx.userId, kv(ctx, 'draft'), `/league/${ctx.lkey}/draftresults`, past(ctx) ? TTL.draftPast : TTL.draft).catch(() => null),
-    ]);
-    const { L } = await leagueBase(env, ctx);
-    const draft = yahooDraft({ season: ctx.season, lid: ctx.lid, league: L, draftResults: dr?.league?.draft_results?.draft_result });
-    return yahooTrades({ idx, transactions: tx.league?.transactions?.transaction, season: ctx.season,
-                         slotToRoster: draft.slot_to_roster_id });
-  }
+  if (op === 'trades') return seasonTrades(env, ctx);
   throw new YahooError('Unknown operation', 404);
 }

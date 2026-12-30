@@ -477,7 +477,7 @@ const RENDERERS = {
   trades: () => renderTrades(), lineups: () => renderLineupCheck(), ranksgrid: () => renderRanksGrid(),
   drafts: () => renderDraftQueue(), tracker: () => renderDraftTracker(), rostership: () => renderRostership(),
   partners: () => renderTradePartners(), waivers: () => renderWaivers(), scout: () => renderScout(),
-  offers: () => renderMassOffers(), roi: () => renderRoi(),
+  offers: () => renderMassOffers(), roi: () => renderRoi(), tradehistory: () => renderTradeHistory(),
 };
 // Tabs that render with no Sleeper username loaded.
 const TABS_WITHOUT_USER = new Set(['home', 'guide', 'partners', 'roi']);

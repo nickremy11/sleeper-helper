@@ -298,6 +298,7 @@ const MADDEN_PAGES = {
   waivers:          { label: 'Waivers',          path: () => '/?tab=waivers' },
   players:          { label: 'Players',          path: () => '/?tab=rostership' },
   open_trades:      { label: 'Open Trades',      path: () => '/?tab=trades' },
+  trade_history:    { label: 'Trade History',    path: () => '/?tab=tradehistory' },
   scoreboard:       { label: 'Scoreboard',       path: () => '/scoreboard' },
   root_for_me:      { label: 'Root For Me',      path: () => '/rootforme' },
   mass_offers:      { label: 'Mass Offers',      path: () => '/?tab=offers' },

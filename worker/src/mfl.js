@@ -341,6 +341,64 @@ async function mflPlayerNames(env, year) {
   return out;
 }
 
+// A season's completed trades as Sleeper transactions.
+async function seasonTrades(env, ctx) {
+  const [idx, tx, dr] = await Promise.all([
+    playerIdx(env),
+    cachedExport(env, ctx, 'transactions', { TRANS_TYPE: 'TRADE' }, pastYear(ctx) ? TTL.transactionsPast : TTL.transactions),
+    cachedExport(env, ctx, 'draftResults', {}, pastYear(ctx) ? TTL.draftResultsPast : TTL.draftResults).catch(() => null),
+  ]);
+  const draft = mflDraft({ year: ctx.year, lid: ctx.lid, draftResults: dr, nTeams: 0 });
+  const shape = { slotToRoster: draft?.slot_to_roster_id || null, snake: draft?.type === 'snake', teams: draft?.settings?.teams || 0 };
+  const trades = mflTrades({ idx, transactions: tx, year: ctx.year, ...shape });
+  // Names for players the crosswalk doesn't carry (old seasons, mostly) — one
+  // player list per season, only when a trade needs it.
+  const unnamed = trades.some(t => Object.values(t._players || {}).some(p => /^Player #/.test(p.full_name)));
+  if (!unnamed) return trades;
+  // A throttled name list fails the read rather than answering with "Player #…":
+  // the Record Book archives a past season's answer for good.
+  const mplayers = await mflPlayerNames(env, ctx.year);
+  return mflTrades({ idx, transactions: tx, year: ctx.year, ...shape, mplayers });
+}
+
+// ── Trade History (League Assist) ─────────────────────────────────────────────
+// Every league season this account was in, with its franchise that year — MFL's own
+// `myleagues`, one read per year, kept a day. A franchise can change hands, so past
+// seasons come from here, never from walking a league's history.
+const HISTORY_FROM = 2015;
+async function mySeasons(env, user) {
+  const row = await userRow(env, user);
+  if (!row) return [];
+  const saved = JSON.parse(row.leagues || '[]'), hidden = new Set(JSON.parse(row.hidden || '[]'));
+  let found = [];
+  if (row.cookie) {
+    const k = `mfl:myseasons:${user.user_id}:${row.username || ''}`;
+    found = await env.SLEEPER_KV.get(k, 'json').catch(() => null);
+    if (!found) {
+      const years = [];
+      for (let y = mflSeasonYear(); y >= HISTORY_FROM; y--) years.push(y);
+      found = await discover(env, await openSecret(row.cookie, env), years);
+      if (found.length) await env.SLEEPER_KV.put(k, JSON.stringify(found), { expirationTtl: 86400 });
+    }
+  }
+  return mergeLeagues(found, saved).filter(l => l.franchise_id && !hidden.has(`${l.year}_${l.id}`));
+}
+// One of those seasons: {trades, owners: {roster_id: {id, co, name, team}}, me}.
+async function tradeHistory(env, user, key) {
+  const k = parseMflKey(key);
+  const entry = k && (await mySeasons(env, user)).find(l => String(l.id) === k.lid && +l.year === k.year);
+  if (!entry) throw new MflError('That MFL league isn’t on your account', 403);
+  const ctx = await leagueCtxFor(env, user, key, { anyLeague: true });
+  ctx.lite = true;
+  const [trades, { league }] = await Promise.all([seasonTrades(env, ctx), leagueBase(env, ctx)]);
+  const owners = {};
+  for (const u of mflUsers({ lid: ctx.lid, league })) {
+    const fid = parseInt(u.user_id.split(':')[2], 10);
+    owners[fid] = { id: u.user_id, co: [], name: u.display_name || '', team: u.metadata?.team_name || '' };
+  }
+  return { trades, owners, me: parseInt(entry.franchise_id, 10) };
+}
+
 // ── Account: connect / discover / settings ────────────────────────────────────
 async function mflLogin(env, username, password, year) {
   const body = new URLSearchParams({ USERNAME: username, PASSWORD: password, XML: '1' }).toString();
@@ -412,6 +470,13 @@ export async function handleMfl(request, env, url) {
 
     const user = await getAuthUser(request, env).catch(() => null);
     if (!user) return json(request, { error: 'Not authenticated' }, 401);
+
+    if (p === '/history' && request.method === 'GET') {
+      const list = await mySeasons(env, user);
+      return json(request, { seasons: list.map(l => ({ league_id: `mfl_${l.year}_${l.id}`, season: +l.year, name: l.name })) });
+    }
+    m = p.match(/^\/history\/(mfl_\d{4}_\d+)$/);
+    if (m && request.method === 'GET') return json(request, await tradeHistory(env, user, m[1]), 200, { 'Cache-Control': 'private, max-age=300' });
 
     if (p === '/connect' && request.method === 'POST') {
       const b = await request.json().catch(() => ({}));
@@ -565,23 +630,6 @@ export async function mflForRecordBook(env, user, op, key, res, arg) {
   ctx.lite = true;
   if (op === 'league') return resource(env, ctx, res || null, arg, null);
   if (op === 'draft') return draftResource(env, ctx, res || null);
-  if (op === 'trades') {
-    const [idx, tx, dr] = await Promise.all([
-      playerIdx(env),
-      cachedExport(env, ctx, 'transactions', { TRANS_TYPE: 'TRADE' }, pastYear(ctx) ? TTL.transactionsPast : TTL.transactions),
-      cachedExport(env, ctx, 'draftResults', {}, pastYear(ctx) ? TTL.draftResultsPast : TTL.draftResults).catch(() => null),
-    ]);
-    const draft = mflDraft({ year: ctx.year, lid: ctx.lid, draftResults: dr, nTeams: 0 });
-    const shape = { slotToRoster: draft?.slot_to_roster_id || null, snake: draft?.type === 'snake', teams: draft?.settings?.teams || 0 };
-    const trades = mflTrades({ idx, transactions: tx, year: ctx.year, ...shape });
-    // Names for players the crosswalk doesn't carry (old seasons, mostly) — one
-    // player list per season, only when a trade needs it.
-    const unnamed = trades.some(t => Object.values(t._players || {}).some(p => /^Player #/.test(p.full_name)));
-    if (!unnamed) return trades;
-    // A throttled name list fails the read rather than answering with "Player #…":
-    // the Record Book archives a past season's answer for good.
-    const mplayers = await mflPlayerNames(env, ctx.year);
-    return mflTrades({ idx, transactions: tx, year: ctx.year, ...shape, mplayers });
-  }
+  if (op === 'trades') return seasonTrades(env, ctx);
   throw new MflError('Unknown operation', 404);
 }
