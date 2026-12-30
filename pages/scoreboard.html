@@ -351,7 +351,7 @@
 <script src="/league-engine.js?v=20261228"></script>
 <script src="/miracle.js?v=20261117"></script>
 <script src="/matchup-tracker.js?v=20261228d"></script>
-<script src="/league-matchups.js?v=20261229"></script>
+<script src="/league-matchups.js?v=20261230"></script>
 <script src="/playoff-money.js?v=20261225"></script>
 <script src="/app/roi.js?v=20261225c"></script>
 <script>
@@ -624,6 +624,8 @@ const LM = {
   teams: {},    // {lgId: [{id, w, l, t, pf}]} — Sleeper records, off the same read
   skips: [],    // [{name, reason}] Sleeper leagues whose read failed
   filter: { fmt: 'all', role: 'contender', lineup: 'all' },   // opens on the leagues tagged Contending (untagged ones count as contending)
+  po: { mid: 'winners', final: 'money' },   // the playoff toggle's pick, per stage (lmPoStage)
+  poStage: null,
   open: new Set(),  // lgIds whose lineups are expanded — survives every Refresh
   favs: new Set(),  // favourite lgIds, pinned above the tiers — account when signed in, see favLoad
   favErr: '',       // a failed favourites load/save, shown in the notes
@@ -829,12 +831,10 @@ function lmStampDeltas() {
 function lmBuild() {
   const fracs = lmGameFrac();
   const rows = [];
-  const out = [];
   let noOpp = 0, unread = 0;
   for (const r of LM.results) {
     const lg = r.league;
     if (lg.settings?.type === 3) continue;   // guillotine: no opponent to be ahead of
-    if (r.out) { out.push({ lg }); continue; }   // playoffs: only title-chase and 3rd place games
     if (r.poUnread) unread++;
     // A null matchup_id is a team with no game this week (points-only, playoff bye).
     if (!r.oppMatchup || r.myMatchup.matchup_id === null) { noOpp++; continue; }
@@ -843,7 +843,7 @@ function lmBuild() {
       && lmOptimalSide(r.oppMatchup, r, fracs, LM.unavail[lg.league_id])) || lmSide(r.oppMatchup, r, fracs);
     // Nobody's set a lineup yet (schedule posted, week not started).
     if (!my.proj && !opp.proj && !my.now && !opp.now) { noOpp++; continue; }
-    const row = { lg, my, opp, medal: r.medal || null, myId: r.myTeamId ?? r.myMatchup.roster_id, oppId: r.oppTeamId ?? r.oppMatchup.roster_id, ...lmEvaluate(my, opp), medianP: null };
+    const row = { lg, my, opp, medal: r.medal || null, po: r.po || null, poUnread: !!r.poUnread, myId: r.myTeamId ?? r.myMatchup.roster_id, oppId: r.oppTeamId ?? r.oppMatchup.roster_id, ...lmEvaluate(my, opp), medianP: null };
     // Only Sleeper exposes a median game; ESPN's settings have no such flag.
     // No median game in the playoffs: from playoff_week_start on, it's H2H only.
     const poStart = +lg.settings?.playoff_week_start || 0;
@@ -856,7 +856,7 @@ function lmBuild() {
   }
   LM.rows = rows;
   LM.noOpp = noOpp;
-  LM.out = out;
+  LM.poStage = lmPoStage(LM.results);
   LM.poUnread = unread;
   LM.roots = lmRootsNow(LM.results, S.prefs);
   lmStampDeltas();
@@ -897,6 +897,13 @@ function lmSetFilter(key, val) {
   LM.filter[key] = val;
   lmDraw();
 }
+
+function lmSetPo(val) {
+  LM.po[LM.poStage] = val;
+  lmDraw();
+}
+// The playoff toggle. It covers favourites too, unlike the pills in lmFiltered().
+const lmPoShows = r => lmPoFits(LM.poStage, LM.po[LM.poStage], r, lmThirdPays(r.lg) > 0);
 
 function lmFiltered(rows = LM.rows) {
   const { fmt, role, lineup } = LM.filter;
@@ -1143,9 +1150,14 @@ function lmDraw() {
       <span class="lm-filter-lbl">Opponent</span>
       ${[['current', 'Current'], ['optimal', 'Optimal']].map(([v, l]) => `<button class="lm-pill${LM.oppMode === v ? ' active' : ''}" onclick="lmSetOppMode('${v}')">${l}</button>`).join('')}
     </div>`;
+  const picks = LM_PO_PICKS[LM.poStage];
+  const poPill = picks ? `<div class="lm-filter">
+      <span class="lm-filter-lbl">Playoffs</span>
+      ${picks.map(([v, l, tip]) => `<button class="lm-pill${LM.po[LM.poStage] === v ? ' active' : ''}" title="${esc(tip)}" onclick="lmSetPo('${v}')">${l}</button>`).join('')}
+    </div>` : '';
   const at = S.at ? new Date(S.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '';
   const bar = `<div class="lm-bar">
-      <div class="lm-filters">${pills}${oppPill}</div>
+      <div class="lm-filters">${poPill}${pills}${oppPill}</div>
       <div class="lm-refresh">
         <span class="lm-at">Week ${LM.week} · as of ${at}</span>
         <button class="load-btn lm-refresh-btn" onclick="refreshScores()"${S.refreshing ? ' disabled' : ''}>${S.refreshing ? 'Refreshing…' : '↻ Refresh'}</button>
@@ -1153,14 +1165,24 @@ function lmDraw() {
     </div>`;
 
   const skips = [...LM.skips, ...S.espnSkips];
-  const outN = lmFiltered(LM.out || []).length;
+  const board = LM.rows.filter(lmPoShows);   // what the playoff toggle leaves in
+  const rows = lmFiltered(board);
+  const outN = lmFiltered().length - rows.length;
+  const outNote = !outN ? '' : !picks
+    ? `${outN} consolation game${outN !== 1 ? 's' : ''} left out (only title-chase and 3rd place games count in the playoffs). `
+    : `${outN} other game${outN !== 1 ? 's' : ''} hidden by Playoffs: ${picks.find(p => p[0] === LM.po[LM.poStage])[1]}. `;
+  // 3rd place games "$ games" can't place, because nothing says whether 3rd is paid.
+  const unsure = LM.poStage === 'final' && LM.po.final === 'money'
+    ? lmFiltered().filter(r => r.medal === 'bronze' && lmThirdPays(r.lg) == null).length : 0;
+  const unsureNote = !unsure ? '' : `${unsure} of those ${unsure !== 1 ? 'are 3rd place games' : 'is a 3rd place game'} with ${S.auth && roiReady()
+    ? 'no payouts entered in the <a href="/?tab=roi">ROI Tracker</a>' : S.auth ? 'payouts not loaded' : 'payouts unknown until you sign in'}. `;
   // Leagues the Contenders pill is hiding, so a wrong tag is easy to spot.
   const rebuilding = LM.filter.role === 'contender'
-    ? LM.rows.filter(r => !S.prefs[r.lg.league_id]?.contender && !LM.favs.has(r.lg.league_id)).length : 0;
-  const third = [...new Set([...lmFiltered(), ...LM.rows.filter(r => LM.favs.has(r.lg.league_id))])].filter(r => r.medal === 'bronze');
+    ? board.filter(r => !S.prefs[r.lg.league_id]?.contender && !LM.favs.has(r.lg.league_id)).length : 0;
+  const third = [...new Set([...rows, ...board.filter(r => LM.favs.has(r.lg.league_id))])].filter(r => r.medal === 'bronze');
   const noPay = S.auth && roiReady() ? third.filter(r => lmThirdPays(r.lg) == null).length : 0;
   const thirdNote = !third.length ? '' : `($) on a 3rd place game = the winner gets paid, from your <a href="/?tab=roi">ROI Tracker</a> payouts${!S.auth ? ' (sign in to see it)' : noPay ? `; ${noPay} of these leagues ${noPay !== 1 ? 'have' : 'has'} no payouts entered, so ${noPay !== 1 ? "they can't" : "it can't"} be marked` : ''}. `;
-  const notes = `<div class="mnm-note">${LM.favErr ? `<b class="mnm-bad">${esc(LM.favErr)}</b> ` : ''}${skips.length ? `Couldn't read: ${skips.map(x => `${esc(x.name)} (${esc(x.reason)})`).join(', ')}. ` : ''}${rebuilding ? `${rebuilding} matchup${rebuilding !== 1 ? 's' : ''} in leagues not tagged Contending hidden (<a href="${PREFS_SETUP_URL}">edit tags</a>, or set Mode to All). ` : ''}${outN ? `${outN} consolation game${outN !== 1 ? 's' : ''} left out (only title-chase and 3rd place games count in the playoffs). ` : ''}${LM.poUnread ? `Couldn't read ${LM.poUnread} playoff bracket${LM.poUnread !== 1 ? 's' : ''}, so ${LM.poUnread !== 1 ? 'those games are' : 'that game is'} shown either way. ` : ''}${LM.noOpp ? `${LM.noOpp} league${LM.noOpp !== 1 ? 's have' : ' has'} no head-to-head game this week. ` : ''}${thirdNote}The tag by each name is the playoff seed; before the playoffs it's the place in the standings. Win % is the score now plus projections for what's left of each game. Click a matchup for both lineups; ☆ pins a league to the top. Scores update on Refresh (every 2 minutes with Auto on while a game is live); game clocks can lag up to 5 minutes.</div>
+  const notes = `<div class="mnm-note">${LM.favErr ? `<b class="mnm-bad">${esc(LM.favErr)}</b> ` : ''}${skips.length ? `Couldn't read: ${skips.map(x => `${esc(x.name)} (${esc(x.reason)})`).join(', ')}. ` : ''}${rebuilding ? `${rebuilding} matchup${rebuilding !== 1 ? 's' : ''} in leagues not tagged Contending hidden (<a href="${PREFS_SETUP_URL}">edit tags</a>, or set Mode to All). ` : ''}${outNote}${unsureNote}${LM.poUnread ? `Couldn't read ${LM.poUnread} playoff bracket${LM.poUnread !== 1 ? 's' : ''}, so ${LM.poUnread !== 1 ? 'those games are' : 'that game is'} shown either way. ` : ''}${LM.noOpp ? `${LM.noOpp} league${LM.noOpp !== 1 ? 's have' : ' has'} no head-to-head game this week. ` : ''}${thirdNote}The tag by each name is the playoff seed; before the playoffs it's the place in the standings. Win % is the score now plus projections for what's left of each game. Click a matchup for both lineups; ☆ pins a league to the top. Scores update on Refresh (every 2 minutes with Auto on while a game is live); game clocks can lag up to 5 minutes.</div>
     <div class="mnm-note lm-key"><b>Reading a lineup.</b> <b>Bold</b> name = playing now, <i>italic</i> = still to play, plain = done for the week (game over or no game). <span class="lm-live-n">Live</span> / to go = starters on the field now / yet to kick off. Green +x.x = scored since the last refresh. Proj = now + projection for what's left of his game. Status tags (outlined): ${lmInjTag('Questionable')} questionable, ${lmInjTag('Doubtful')} doubtful, ${lmInjTag('Out')} / ${lmInjTag('IR')} out — an Out player isn't counted in projections or the live / to go numbers. The filled number is his <a href="/rootforme">Root For Me</a> score across your contending leagues (100 = root hard for him, 0 = hard against).${lmAdjOn() ? ' It\'s the adjusted score now: only matchups he can still change count (switch on Root For Me).' : ''}${LM.oppMode === 'optimal' ? ' Opponent: Optimal shows each opponent in the best lineup he could still set by projections (↑ = a player he isn\'t starting now); players whose game has started stay put.' : ''}</div>`;
 
   if (!S.mnmProj || !S.nflGames.length) {
@@ -1171,7 +1193,6 @@ function lmDraw() {
     return;
   }
 
-  const rows = lmFiltered();
   const s = lmSummary(rows);
   if (info) info.textContent = rows.length ? `${lmRec(s.w, s.l, s.t)} projected · as of ${at}` : '';
 
@@ -1187,7 +1208,7 @@ function lmDraw() {
   const strip = `<div class="lm-strip">${LM_TIERS.map(t => `<div class="lm-strip-cell lm-t-${t.key}"><b>${s.tiers[t.key]}</b><span>${t.label}</span></div>`).join('')}</div>`;
 
   // Favourites ignore the filters ("always at the top") and leave the tier lists.
-  const favRows = LM.rows.filter(r => LM.favs.has(r.lg.league_id)).sort((a, b) => b.p - a.p || b.mu - a.mu);
+  const favRows = board.filter(r => LM.favs.has(r.lg.league_id)).sort((a, b) => b.p - a.p || b.mu - a.mu);
   const favs = favRows.length ? `<div class="lm-tier lm-favs">
       <div class="lm-tier-head">★ Favourites <span>${favRows.length}</span></div>
       ${favRows.map(lmRowHtml).join('')}

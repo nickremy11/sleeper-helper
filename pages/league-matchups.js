@@ -10,6 +10,8 @@
 // 5th place, loser's bracket). Every page here leaves those out.
 // `medal` = 'gold' (the championship itself) | 'bronze' (3rd place game) | null.
 // `poUnread: true` = the bracket couldn't be read, so the game was counted as usual.
+// `po` = {kind, in, round, last} for a playoff game, else null: lmPlayoffGame's answer,
+// whether my team made the bracket, this week's round and the final's (0 = unknown).
 
 // Sleeper's shapes (MFL and Yahoo included): no matchup_id once the playoffs start.
 // Points-only and guillotine leagues have playoff_week_start 0, so they never count.
@@ -59,8 +61,46 @@ function lmPlayoffGame(bracket, me, opp, { rounds, round = Infinity } = {}) {
 // from the start (`p: 1`); `teams` (how many make the playoffs) covers one that doesn't.
 function lmMedal(kind, round, { bracket, teams } = {}) {
   if (kind === 'third') return 'bronze';
-  const last = (bracket || []).find(m => m?.p === 1)?.r || Math.ceil(Math.log2(teams || 0));
+  const last = lmLastRound(bracket, teams);
   return kind === 'title' && last > 0 && round >= last ? 'gold' : null;
+}
+function lmLastRound(bracket, teams) {
+  return (bracket || []).find(m => m?.p === 1)?.r || (teams > 1 ? Math.ceil(Math.log2(teams)) : 0);
+}
+
+// ── The Scoreboard's playoff toggle ──
+// Leagues don't all start their playoffs the same week, so the board goes by where most
+// of them are: 'final' = championship week, 'mid' = a round between the first and the
+// final, null = Round 1 or the regular season (no toggle). A tie goes to the later one.
+function lmPoStage(results) {
+  const n = { first: 0, mid: 0, final: 0 };
+  for (const r of results || []) {
+    const { round, last } = r.po || {};
+    if (!(round > 0) || !(last > 0)) continue;
+    n[round >= last ? 'final' : round === 1 ? 'first' : 'mid']++;
+  }
+  const top = Math.max(n.first, n.mid, n.final);
+  return !top ? null : n.final === top ? 'final' : n.mid === top ? 'mid' : null;
+}
+const LM_PO_PICKS = {
+  mid: [['all', 'All', 'Every matchup, teams that missed the playoffs included'],
+    ['playoffs', 'All playoffs', 'Every game of a team that made the playoffs, 5th place games included'],
+    ['winners', 'Winners bracket', 'Only games still alive for the title: no 5th place games, nothing after a loss']],
+  final: [['all', 'All', 'Every matchup, teams that missed the playoffs included'],
+    ['playoffs', 'All playoffs', 'Every game of a team that made the playoffs, 3rd and 5th place games included'],
+    ['champ', 'Championships', 'Only the championship games'],
+    ['money', '$ games', 'Championships, plus 3rd place games that pay the winner (your ROI Tracker payouts)']],
+};
+// Does a game show under that pick? row: {po, medal, poUnread}; `paid` = its 3rd place
+// game pays. With no toggle: the title chase and 3rd place. A game whose bracket
+// couldn't be read always shows.
+function lmPoFits(stage, pick, { po, medal, poUnread }, paid = false) {
+  if (poUnread || (stage && pick === 'all')) return true;
+  if (!stage) return po?.kind !== 'out';
+  if (!po) return false;
+  if (pick === 'playoffs') return po.in || po.kind !== 'out';
+  if (pick === 'winners') return po.kind === 'title';
+  return medal === 'gold' || (pick === 'money' && medal === 'bronze' && !!paid);
 }
 
 // ESPN: the schedule names each game's tier, but 3rd place shares one with 5th.
@@ -205,7 +245,9 @@ async function fetchLeagueMatchup(league, week = S.week, fresh = false) {
   const bracket = inPlayoffs ? await lmBracket(lgId) : null;
   const game = inPlayoffs ? lmPlayoffGame(bracket, rid, oppMatchup.roster_id, { round }) : null;
 
-  return { league, bye: lmPlayoffBye(league, myMatchup, week), out: game === 'out', poUnread: inPlayoffs && !game,
+  const po = game ? { kind: game, in: bracket.some(m => m && (m.t1 === rid || m.t2 === rid)), round, last: lmLastRound(bracket, league.settings?.playoff_teams) } : null;
+
+  return { league, bye: lmPlayoffBye(league, myMatchup, week), out: game === 'out', poUnread: inPlayoffs && !game, po,
     medal: lmMedal(game, round, { bracket, teams: league.settings?.playoff_teams }), myMatchup, oppMatchup: oppMatchup || null, scoring: league.scoring_settings || {}, allMatchups: matchups || [] };
 }
 
@@ -287,6 +329,9 @@ async function fetchEspnLeagueMatchup(league, week = S.week) {
     const oppTeam  = (d.teams || []).find(t => t.id === oppTeamId);
     const game = lmEspnPlayoffGame(d.schedule, matchup, d.settings);
     const ss = d.settings?.scheduleSettings || {};
+    const round = ss.matchupPeriodCount ? matchup.matchupPeriodId - ss.matchupPeriodCount : 0;
+    const po = game ? { kind: game, round, last: lmLastRound(null, ss.playoffTeamCount),
+      in: (d.schedule || []).some(g => g.playoffTierType === 'WINNERS_BRACKET' && (g.home?.teamId === myTeam.id || g.away?.teamId === myTeam.id)) } : null;
 
     return {
       league,
@@ -296,7 +341,9 @@ async function fetchEspnLeagueMatchup(league, week = S.week) {
       // ESPN lists a playoff bye as a game with only one team in it.
       bye: !oppTeam && !!matchup.playoffTierType && matchup.playoffTierType !== 'NONE',
       out: game === 'out',
-      medal: ss.matchupPeriodCount ? lmMedal(game, matchup.matchupPeriodId - ss.matchupPeriodCount, { teams: ss.playoffTeamCount }) : null,
+      po,
+      poUnread: round > 0 && !!oppTeam && !game,
+      medal: round ? lmMedal(game, round, { teams: ss.playoffTeamCount }) : null,
       myMatchup:  asSide(myTeam),
       oppMatchup: oppTeam ? asSide(oppTeam) : null,
       oppName: oppTeam ? shEspnLabel(d, oppTeam) || null : null,

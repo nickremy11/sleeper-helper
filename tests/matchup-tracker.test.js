@@ -187,6 +187,8 @@ test('a consolation game is read as out, a failed bracket keeps the game', async
     return ctx.fetchLeagueMatchup({ league_id: 'L', settings }, week);
   };
   assert.strictEqual((await read(5, 6, SIX)).out, true);
+  assert.strictEqual(JSON.stringify((await read(5, 6, SIX)).po), JSON.stringify({ kind: 'out', in: true, round: 2, last: 3 }));
+  assert.strictEqual((await read(7, 8, SIX)).po.in, false);
   assert.strictEqual((await read(1, 4, SIX)).out, false);
   const bad = await read(5, 6, null);
   assert.deepStrictEqual([bad.out, bad.poUnread], [false, true]);
@@ -195,6 +197,54 @@ test('a consolation game is read as out, a failed bracket keeps the game', async
   const prefs = { L: { value: 10, contender: true } };
   const r = { ...row('L', ['1'], ['2']), out: true };
   assert.deepStrictEqual(lmRootScores([r], prefs), {});
+});
+
+test('ESPN: a week read says which playoff game it is', async () => {
+  const g = (matchupPeriodId, h, a, winner, playoffTierType) => ({ matchupPeriodId, home: { teamId: h }, away: { teamId: a }, winner, playoffTierType });
+  const W = 'WINNERS_BRACKET', C = 'WINNERS_CONSOLATION_LADDER';
+  const schedule = [g(15, 4, 5, 'HOME', W), g(15, 3, 6, 'HOME', W), g(16, 1, 4, 'HOME', W), g(16, 2, 3, 'AWAY', W), g(16, 5, 6, 'HOME', C),
+    g(16, 7, 8, 'HOME', 'LOSERS_CONSOLATION_LADDER'), g(17, 1, 3, 'UNDECIDED', W), g(17, 4, 2, 'UNDECIDED', C)];
+  const read = async (me, week, sched = schedule) => {
+    const ctx = lmPage(async () => ({ ok: true, json: async () => ({ schedule: sched, teams: [1, 2, 3, 4, 5, 6, 7, 8].map(id => ({ id })),
+      settings: { scheduleSettings: { matchupPeriodCount: 14, playoffTeamCount: 6 } } }) }));
+    ctx.S.espnSkips = [];
+    ctx.espnMyTeam = teams => teams.find(t => t.id === me);
+    ctx.shEspnLabel = () => 'x';
+    const r = await ctx.fetchEspnLeagueMatchup({ league_id: 'espn_1', source: 'espn' }, week);
+    return [r.po && `${r.po.kind} ${r.po.in} ${r.po.round}/${r.po.last}`, r.medal, r.poUnread];
+  };
+  assert.deepStrictEqual(await read(1, 16), ['title true 2/3', null, false]);
+  assert.deepStrictEqual(await read(5, 16), ['out true 2/3', null, false]);
+  assert.deepStrictEqual(await read(7, 16), ['out false 2/3', null, false]);
+  assert.deepStrictEqual(await read(1, 17), ['title true 3/3', 'gold', false]);
+  assert.deepStrictEqual(await read(4, 17), ['third true 3/3', 'bronze', false]);
+  assert.deepStrictEqual(await read(1, 17, schedule.map(({ playoffTierType, ...x }) => x)), [null, null, true]);
+});
+
+test('playoff toggle: the stage is where most leagues are', () => {
+  const { lmPoStage: st } = lmPage();
+  const at = (round, last) => ({ po: { kind: 'title', in: true, round, last } });
+  assert.strictEqual(st([{ po: null }, {}]), null);
+  assert.strictEqual(st([at(1, 3), at(1, 3), at(1, 2)]), null);
+  assert.strictEqual(st([at(2, 3), at(2, 3), at(2, 2)]), 'mid');
+  assert.strictEqual(st([at(3, 3), at(2, 2), at(1, 2), { po: null }]), 'final');
+  assert.strictEqual(st([at(4, 3)]), 'final');   // second week of a two-week final
+});
+
+test('playoff toggle: which games each pick shows', () => {
+  const { lmPoFits: fits } = lmPage();
+  const g = (kind, inn, medal = null) => ({ po: { kind, in: inn }, medal });
+  const semi = g('title', true), fifth = g('out', true), missed = g('out', false), final = g('title', true, 'gold'), third = g('third', true, 'bronze');
+  const reg = { po: null }, unread = { po: null, poUnread: true };
+  const show = (stage, pick, paid) => [semi, fifth, missed, final, third, reg, unread].map(r => +fits(stage, pick, r, paid)).join('');
+  assert.strictEqual(show('mid', 'all'),        '1111111');
+  assert.strictEqual(show('mid', 'playoffs'),   '1101101');
+  assert.strictEqual(show('mid', 'winners'),    '1001001');
+  assert.strictEqual(show('final', 'playoffs'), '1101101');
+  assert.strictEqual(show('final', 'champ', true),  '0001001');
+  assert.strictEqual(show('final', 'money', true),  '0001101');
+  assert.strictEqual(show('final', 'money', false), '0001001');
+  assert.strictEqual(show(null, undefined),     '1001111');   // no toggle: as before
 });
 
 test('ESPN: the week read asks for mMatchupScore, the only view with playoffTierType', async () => {
