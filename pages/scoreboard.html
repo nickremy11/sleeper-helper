@@ -344,12 +344,12 @@
 </main>
 </div>
 
-<script src="/shared-nav.js?v=20261230"></script>
+<script src="/shared-nav.js?v=20261231d"></script>
 <script src="/shared-auth.js?v=20261212"></script>
 <script src="/shared-core.js?v=20261209"></script>
 <script src="/shared-utils.js?v=20261222"></script>
 <script src="/league-engine.js?v=20261228"></script>
-<script src="/league-analytics.js?v=20261231c"></script>
+<script src="https://drstats.ffhistorian.com/league-analytics.js?v=20261231"></script>
 <script src="/miracle.js?v=20261117"></script>
 <script src="/matchup-tracker.js?v=20261228d"></script>
 <script src="/league-matchups.js?v=20261230"></script>
@@ -528,7 +528,7 @@ async function loadMatchups() {
       fetch(`${API}/players`).then(r => r.json()),
       fetch(`${API}/espn/games?week=${week}&season=${S.season}`).then(r => r.ok ? r.json() : []),
       fetch(`${API}/sleeper/projections/nfl/regular/${S.season}/${week}`).then(r => r.ok ? r.json() : null).catch(() => null),
-      laLoadMatchups(API, S.season),   // opponent colours; never fails the load
+      typeof laLoadMatchups === 'function' && laLoadMatchups(S.season),   // opponent colours (Dr. Stats); never fails the load
     ]);
     if (seq !== S.loadSeq) return;
     S.playerMap = players || {};
@@ -1100,7 +1100,7 @@ function lmDetailHtml(r, opponent) {
     const g = lmGameShort(l.team);
     const inj = lmInjTag(l.inj);
     // The opponent is coloured by how it does against his position in this league's scoring.
-    const look = laOppLook(r.scoring, l.pos, g.opp);
+    const look = typeof laOppLook === 'function' ? laOppLook(r.scoring, l.pos, g.opp) : { style: '', title: '' };
     const opp = g.opp && `<span style="${look.style}" title="${esc(look.title)}">${esc(g.opp)}</span>`;
     const team = [esc(l.team || ''), opp].filter(Boolean).join(' ');
     const sub = [l.pos, team, g.live ? `<b>${esc(g.txt)}</b>` : esc(g.txt)].filter(Boolean).join(' · ');

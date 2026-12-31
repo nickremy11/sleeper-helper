@@ -10,6 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Graduate&family=Bitter:ital,wght@0,400;0,600;0,700;1,400&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/shared-styles.css?v=20261122">
+  <link rel="stylesheet" href="https://drstats.ffhistorian.com/analytics.css?v=20261231">
 <script>try{if(/(?:^|; )sh_theme=dark/.test(document.cookie)||localStorage.getItem("sh_theme")==="dark")document.documentElement.setAttribute("data-theme","dark")}catch(e){}</script>
   <style>
     /* Viewport-relative so a wide screen actually gets used — the roster
@@ -24,14 +25,6 @@
     .az-wrap.az-wide { max-width: max(1600px, min(2200px, 97vw)); }
 
     /* ── Schedule view (azDrawSched) ── */
-    .az-sg-card { background: var(--card); border: 1.5px solid var(--edge); border-radius: 10px; padding: 16px 18px 12px; margin-bottom: 22px; color: var(--card-text); }
-    .az-sg-hdr { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
-    .az-sg-hdr h2 { font-family: var(--font-display), serif; font-size: 0.85rem; letter-spacing: 0.14em; text-transform: uppercase; margin: 0; color: var(--card-gold); }
-    .az-sg-meta { font-size: 0.8rem; color: var(--card-muted); }
-    .az-sg-scroll { overflow-x: auto; }
-    .az-sg { border-collapse: collapse; font-size: 0.78rem; font-variant-numeric: tabular-nums; width: max-content; min-width: 100%; }
-    .az-sg th, .az-sg td { padding: 5px 7px; text-align: center; border-bottom: 1px solid rgba(var(--tint),0.08); white-space: nowrap; }
-    .az-sg thead th { font-family: var(--font-display), serif; font-size: 0.6rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--card-muted); border-bottom: 1.5px solid var(--edge); }
     .az-sg .az-sg-team { text-align: left; position: sticky; left: 0; background: var(--card); z-index: 1; max-width: 190px; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-body), serif; font-size: 0.82rem; letter-spacing: 0; text-transform: none; font-weight: 600; }
     .az-sg thead .az-sg-team { font-family: var(--font-display), serif; font-size: 0.6rem; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 400; }
     .az-sg .az-sg-tot { font-weight: 700; border-left: 1.5px solid var(--edge); }
@@ -45,42 +38,6 @@
     .az-sg-self { color: var(--card-muted); background: rgba(var(--tint),0.06); }
     .az-sg-act { font-weight: 400; font-size: 0.72rem; color: var(--card-muted); margin-left: 4px; }
     .az-sg tfoot th, .az-sg tfoot td { border-top: 1.5px solid var(--edge); border-bottom: none; }
-    /* ── Analytics view (analytics-view.js) ── */
-    .la-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-bottom: 14px; }
-    .la-pills { display: flex; flex-wrap: wrap; gap: 6px; }
-    .lm-pill { font-family: var(--font-body), serif; font-size: 0.82rem; padding: 4px 12px; cursor: pointer; }
-    .la-search { font-family: var(--font-body), serif; font-size: 0.9rem; padding: 5px 10px; border: 1.5px solid var(--edge); border-radius: 6px; background: var(--card); color: var(--card-text); }
-    .la-t { font-size: 0.85rem; width: 100%; }
-    .la-t th.la-l, .la-t td.la-l { text-align: left; }
-    .la-t .rs-pos, .la-pop .rs-pos, .az-sg-hdr .rs-pos { font-size: 0.68rem; font-weight: 700; padding: 2px 6px; min-width: 30px; text-align: center; }
-    .la-sort { cursor: pointer; user-select: none; }
-    .la-row { cursor: pointer; }
-    .la-row:hover td, .la-cur td { background: var(--card-hover); }
-    .la-mine td:first-child { box-shadow: inset 3px 0 0 var(--c-green); }
-    .la-name { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
-    .la-name:hover { text-decoration: underline; }
-    .la-names { white-space: normal !important; min-width: 220px; }
-    .la-more { display: inline; margin-left: 6px; } .la-more summary { display: inline; white-space: nowrap; cursor: pointer; color: var(--card-gold); }
-    .la-meter { width: 90px; height: 8px; border-radius: 4px; background: rgba(var(--tint),0.1); overflow: hidden; } .la-meter i { display: block; height: 100%; background: var(--c-green); }
-    .la-def td { min-width: 104px; } .la-rk, .la-raw { font-size: 0.7rem; color: var(--card-text); opacity: 0.75; }
-    .la-foot { max-width: 90ch; }
-    .la-pop { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0,0,0,0); transition: background 0.2s ease; }
-    .la-pop-card { width: min(760px, 100%); max-height: 90vh; overflow-y: auto; background: var(--card); color: var(--card-text); border: 1.5px solid var(--edge); border-radius: 12px; padding: 18px 20px; box-shadow: 0 18px 50px rgba(0,0,0,0.35); opacity: 0; transform: translateY(14px) scale(0.97); transition: opacity 0.2s ease, transform 0.2s ease; }
-    .la-pop.open { background: rgba(0,0,0,0.5); } .la-pop.open .la-pop-card { opacity: 1; transform: none; }
-    .la-pop-hd { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; } .la-pop-hd h2 { font-family: var(--font-head), serif; font-size: 1.25rem; margin: 0; }
-    .la-x { margin-left: auto; font-size: 1rem; width: 34px; height: 34px; border: 0; border-radius: 6px; background: none; color: var(--card-text); cursor: pointer; } .la-x:hover { background: var(--card-hover); }
-    .la-wk-hd { font-weight: 700; font-size: 0.9rem; margin: 18px 0 8px; }
-    .la-wks { display: flex; gap: 4px; } .la-wk { flex: 1; text-align: center; font-size: 0.65rem; color: var(--card-muted); }
-    .la-wk em { display: block; position: relative; height: 110px; border-bottom: 1.5px solid var(--edge); }
-    .la-wk i { position: absolute; left: 12%; right: 12%; bottom: 0; border-radius: 3px 3px 0 0; } .la-wk i.ok { background: var(--c-green); } .la-wk i.bad { background: var(--c-red); }
-    .la-wk u { position: absolute; left: 0; right: 0; height: 2px; background: var(--card-text); }
-    @media (max-width: 640px) {
-      #la-body .az-sg-card { padding: 12px 10px; }
-      .la-t th, .la-t td { padding: 5px 5px; }
-      #la-rows td.la-l { white-space: normal; min-width: 118px; } #la-rows .az-sg-meta { display: block; }
-    }
-    @media (prefers-reduced-motion: reduce) { .la-pop, .la-pop-card { transition: none; } }
-    .az-sg-note { font-size: 0.75rem; color: var(--card-muted); margin: 10px 0 2px; line-height: 1.45; }
 
     /* ── Banner league name ── */
     .az-league-title { font-size: clamp(1rem, 2.5vw, 1.4rem); }
@@ -488,13 +445,14 @@
     </div>
   </div>
 
-  <script src="/shared-nav.js?v=20261230"></script>
+  <script src="/shared-nav.js?v=20261231d"></script>
   <script src="/shared-core.js?v=20261209"></script>
   <script src="/shared-utils.js?v=20261222"></script>
   <script src="/league-engine.js?v=20261228"></script>
   <script src="/league-scenarios.js?v=20261209b"></script>
-  <script src="/league-analytics.js?v=20261231c"></script>
-  <script src="/analytics-view.js?v=20261231b"></script>
+  <!-- The stats engine lives in Dr. Stats (dr-stats/pages). -->
+  <script src="https://drstats.ffhistorian.com/league-analytics.js?v=20261231"></script>
+  <script src="https://drstats.ffhistorian.com/analytics-view.js?v=20261231"></script>
   <script src="/shared-auth.js?v=20261212"></script>
   <script>
   'use strict';
@@ -2244,19 +2202,20 @@
   }
 
   let _azSchedOpen = false;
-  // ── Analytics view (analytics-view.js) ──
+  // ── Analytics view (Dr. Stats' analytics-view.js) ──
   let _azAnOpen = false;
   function azToggleAnalytics() {
     if (_azAnOpen) { azCloseAnalytics(); return renderAll(); }
     const ctx = window._azCtx;
     if (!ctx) return;                       // the league is still loading
+    if (typeof laOpen !== 'function') return alert('Analytics could not be loaded. Refresh the page to try again.');
     if (_azSchedOpen) azToggleSched();
     _azRanksOpen = false;
     _azAnOpen = true;
     document.getElementById('az-an-btn').textContent = '← Teams';
     const mine = (window._azTeams || []).find(t => String(t.rosterId) === String(window._azMyRosterId));
     laOpen({ otherSlots: laOtherSlots(ctx.otherPositions || ctx.rosterPositions), otherScoring: ctx.scoring || {},
-      mount: 'content', api: API, scoring: ctx.scoring || {}, rosterPositions: ctx.rosterPositions || [],
+      mount: 'content', leagueId: lgId, scoring: ctx.scoring || {}, rosterPositions: ctx.rosterPositions || [],
       teams: (window._azMeta || {}).numTeams || (window._azTeams || []).length, season: Number(ctx.season),
       myPids: new Set((mine?.playerList || []).map(p => String(p.pid))) });
   }

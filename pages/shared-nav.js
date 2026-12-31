@@ -37,6 +37,7 @@ const SH_NAV = [
     { label: 'Root For Me', href: '/rootforme' },
     { label: 'Monday Night Miracle', href: '/miracle' },
     { label: 'My Ranks',    href: 'https://myranks.ffhistorian.com' },
+    { label: 'Dr. Stats',   href: 'https://drstats.ffhistorian.com', newTab: true },
   ] },
   { id: 'question', label: 'Have a question?', items: [
     { label: 'Join the Discord', href: 'https://discord.gg/wBwq2Rbs48', newTab: true },
