@@ -21,7 +21,7 @@
  *   GET  /api/aggregate-adp       → JuiceBoxOne consensus ADP CSV, offense only (KV-cached 12h)
  *   GET  /api/fantasypros/ros     → FantasyPros consensus rest-of-season ranks (?scoring=half|ppr|std, KV-cached 6h)
  *   GET  /api/devy                → a devy league's Google Sheet, every tab as CSV (?league=&prev=, allowlisted, KV-cached 10m) — devy.js
- *   GET  /api/nfl/log, /api/nfl/defense → weekly NFL stat lines, per player / per defence (?season=, KV) — nfl-log.js
+ *   GET  /api/nfl/log, /defense, /other → weekly NFL stat lines, per player / per defence / K, D/ST + IDP (?season=, KV) — nfl-log.js
  *   GET  /api/espn/scoreboard     → NFL week schedule: team → kickoff ISO (KV-cached 5m)
  *   GET  /api/espn/games          → NFL week games with pairings [{home,away,kickoff}] (KV-cached 5m)
  *   GET  /api/espn/settings       → get ESPN league IDs + credential status (auth required)

@@ -1,10 +1,12 @@
 // Weekly NFL stat lines for the League Analyzer's Analytics view and the
-// matchup colours in Lineups / the Scoreboard. Two files per season, both built
-// from Sleeper's weekly stats and both free of any league's scoring:
+// matchup colours in Lineups / the Scoreboard. Three files per season, all built
+// from Sleeper's weekly stats and all free of any league's scoring:
 //
 //   GET /api/nfl/log?season=      every QB/RB/WR/TE's stat line, one row a game
 //   GET /api/nfl/defense?season=  the same lines summed per offence + position,
 //                                 one row a game: what each defence gave up
+//   GET /api/nfl/other?season=    K, team D/ST and IDP lines, [pos, week, …stats].
+//                                 Only read for leagues that start them
 //
 // Fantasy scoring is a dot product over these stats, so one file prices every
 // league in the browser. A finished season never changes and is built once; the
@@ -22,6 +24,10 @@ const LIVE_BROWSER = 60 * 15;
 // Rates, ranks, snap counts and Sleeper's own totals: nothing a league scores.
 // bonus_rec_{pos} is only receptions again; the reader prices it off `rec`.
 const DROP = /^(pos_rank|rank_|pts_|tm_|gms|idp_|anytime|first_td|cmp_pct|penalty)|_(snp|ypa|ypc|ypr|ypt|lng|rtg|yar|yac|btkl)$|_rz_|_air_yd$|_tkl_loss|^(gs|gp|bonus_rec_(qb|rb|wr|te))$/;
+
+const OTHER_POS = { K: 'K', DEF: 'DEF', DL: 'DL', DE: 'DL', DT: 'DL', NT: 'DL', LB: 'LB', ILB: 'LB', OLB: 'LB', MLB: 'LB', DB: 'DB', CB: 'DB', S: 'DB', SS: 'DB', FS: 'DB' };
+// As above, but idp_* and pts_allow_* are exactly what these positions score.
+const OTHER_DROP = /^(pos_rank|rank_|pts_(std|ppr|half_ppr|idp)$|tm_|gms|fan_pts|anytime|first_td|penalty|h1_|q1_)|_(snp|lng|ypa|pct)$|^(gs|gp)$/;
 
 // The weeks of `season` that are completely played. Sleeper's `week` moves on
 // once the prior week has finished; a half-played week would make replacement
@@ -47,14 +53,37 @@ export function weekRows(raw) {
   return out;
 }
 
-// {week: rows} → the two files. Stats are flat [keyIndex, value, …] pairs.
-export function buildFiles(season, byWeek) {
+export function otherRows(raw) {
+  const out = [];
+  for (const x of raw || []) {
+    const pos = OTHER_POS[x.player?.position];
+    if (!pos || !x.stats?.gp) continue;
+    const s = {};
+    for (const [k, v] of Object.entries(x.stats)) if (typeof v === 'number' && v && !OTHER_DROP.test(k)) s[k] = v;
+    out.push({ pos, s });
+  }
+  return out;
+}
+
+// Stats as flat [keyIndex, value, …] pairs, sharing one key list per file.
+function packer() {
   const keys = [], at = {};
   const pack = s => Object.entries(s).flatMap(([k, v]) => {
     if (at[k] === undefined) { at[k] = keys.length; keys.push(k); }
     return [at[k], Math.round(v * 100) / 100];
   });
-  const weeks = Object.keys(byWeek).map(Number).sort((a, b) => a - b);
+  return { keys, pack };
+}
+const weeksOf = byWeek => Object.keys(byWeek).map(Number).sort((a, b) => a - b);
+
+export function buildOther(season, byWeek) {
+  const { keys, pack } = packer(), weeks = weeksOf(byWeek);
+  return { other: { season, weeks, keys, rows: weeks.flatMap(w => byWeek[w].map(r => [r.pos, w, ...pack(r.s)])) } };
+}
+
+// {week: rows} → the two files.
+export function buildFiles(season, byWeek) {
+  const { keys, pack } = packer(), weeks = weeksOf(byWeek);
   const players = {}, rows = [], groups = new Map();
   for (const w of weeks) for (const r of byWeek[w]) {
     players[r.pid] = [r.name, r.pos];
@@ -73,14 +102,18 @@ async function getJson(url) {
   return r.json();
 }
 
-async function build(env, season, through) {
+// The two pulls: which positions to ask for, how to read a week, what to store.
+const SKILL = { positions: ['QB', 'RB', 'WR', 'TE'], read: weekRows, files: buildFiles };
+const OTHER = { positions: ['K', 'DEF', 'DL', 'LB', 'DB'], read: otherRows, files: buildOther };
+
+async function build(env, season, through, set) {
   let byWeek = {}, empty = false;
   const queue = Array.from({ length: through }, (_, i) => i + 1);
-  const pos = ['QB', 'RB', 'WR', 'TE'].map(p => `position[]=${p}`).join('&');
+  const pos = set.positions.map(p => `position[]=${p}`).join('&');
   // Three at a time: each week is ~700 KB of JSON and is trimmed as it lands.
   await Promise.all([0, 1, 2].map(async () => {
     for (let w; (w = queue.shift());) {
-      const rows = weekRows(await getJson(`${STATS}/${season}/${w}?season_type=regular&${pos}`));
+      const rows = set.read(await getJson(`${STATS}/${season}/${w}?season_type=regular&${pos}`));
       // In the offseason Sleeper can already be on a season with no games yet.
       if (w === 1 && !rows.length) empty = true;
       if (empty) { queue.length = 0; return; }
@@ -91,9 +124,9 @@ async function build(env, season, through) {
   }));
   if (empty) byWeek = {};
   else if (Object.keys(byWeek).length !== through) throw new Error(`${season} came back with weeks missing`);
-  const files = buildFiles(season, byWeek);
+  const files = set.files(season, byWeek);
   const opts = { metadata: { through }, ...(empty ? { expirationTtl: 21600 } : {}) };
-  const out = { log: JSON.stringify(files.log), defense: JSON.stringify(files.defense) };
+  const out = Object.fromEntries(Object.entries(files).map(([k, v]) => [k, JSON.stringify(v)]));
   await Promise.all(Object.entries(out).map(([k, v]) => env.SLEEPER_KV.put(`nfl_${k}_v1_${season}`, v, opts)));
   return out;
 }
@@ -101,13 +134,16 @@ async function build(env, season, through) {
 export async function rebuildNflLog(env) {
   const state = await getJson(STATE), season = Number(state.season);
   const through = completedWeeks(state, season);
-  if (through) await build(env, season, through);
+  if (through) {
+    await build(env, season, through, SKILL);
+    await build(env, season, through, OTHER);
+  }
   return { season, through };
 }
 
 export async function handleNflLog(env, url) {
-  const kind = url.pathname === '/api/nfl/defense' ? 'defense' : url.pathname === '/api/nfl/log' ? 'log' : null;
-  if (!kind) return new Response('Not found', { status: 404, headers: CORS });
+  const kind = url.pathname.replace('/api/nfl/', '');
+  if (!['log', 'defense', 'other'].includes(kind)) return new Response('Not found', { status: 404, headers: CORS });
   const season = Number(url.searchParams.get('season'));
   try {
     let state = await env.SLEEPER_KV.get('nfl_log_state', 'json');
@@ -124,7 +160,7 @@ export async function handleNflLog(env, url) {
     const hit = await env.SLEEPER_KV.getWithMetadata(`nfl_${kind}_v1_${season}`, 'text');
     if (hit.value && hit.metadata?.through >= through) return jsonBody(hit.value, { 'X-Cache': 'HIT', ...cache });
     try {
-      return jsonBody((await build(env, season, through))[kind], { 'X-Cache': 'MISS', ...cache });
+      return jsonBody((await build(env, season, through, kind === 'other' ? OTHER : SKILL))[kind], { 'X-Cache': 'MISS', ...cache });
     } catch (e) {
       // Last week's numbers beat none while Sleeper is unwell.
       if (hit.value) return jsonBody(hit.value, { 'X-Cache': 'STALE' });

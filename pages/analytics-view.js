@@ -25,21 +25,28 @@ function lavDeltaTd(v, range) {
 const LAV_FLOOR = 0.1;     // WAR
 const lavPlayerRange = () => laRange(Object.values(LAV.res.players).map(p => p[lavKey('war')] - lavBase(p)), LAV_FLOOR);
 
-// opts: {mount, api, scoring, rosterPositions, teams, season, myPids}
+// One season priced in this league and in the baseline. K, D/ST and IDP lines are
+// a separate file, read only when the league starts them.
+async function lavSeason(y) {
+  const [log, other] = await Promise.all([laFetch(LAV.api, 'log', y),
+    Object.keys(LAV.otherSlots).length ? laFetch(LAV.api, 'other', y) : null]);
+  return { log, res: laWar(log, { ...LAV, other }), base: laWar(log, LAV.baseline) };
+}
+
+// opts: {otherSlots, otherScoring, mount, api, scoring, rosterPositions, teams, season, myPids}
 async function laOpen(opts) {
   Object.assign(LAV, opts);
   const seq = ++LAV.seq, el = document.getElementById(LAV.mount);
   el.innerHTML = loading('Reading every game this season…');
   try {
-    let log = await laFetch(LAV.api, 'log', LAV.season);
+    LAV.baseline = laBaseline(LAV.rosterPositions);
     // Before week 1 is final there's nothing to show yet: use last season.
-    if (!log.weeks.length) log = await laFetch(LAV.api, 'log', LAV.season - 1);
+    const cur = await laFetch(LAV.api, 'log', LAV.season);
+    const { log, res, base } = await lavSeason(cur.weeks.length ? LAV.season : LAV.season - 1);
     const def = await laFetch(LAV.api, 'defense', log.season);
     if (seq !== LAV.seq) return;
-    LAV.log = log;
-    LAV.res = laWar(log, LAV);
-    LAV.baseline = laBaseline(LAV.rosterPositions);
-    LAV.base = laWar(log, LAV.baseline);
+    LAV.res = res;
+    LAV.base = base;
     LAV.def = laDefense(def, LAV.scoring);
     LAV.career = {};
     laDraw();
@@ -102,7 +109,7 @@ function lavValueHtml() {
   return cards + `<p class="az-sg-note la-foot">Tiers come from the natural gaps between players in this league, so their number and size change from league to league. ${lavFoot()}</p>`;
 }
 function lavFoot() {
-  return `<b>WAR</b> is the wins a player added over a replacement, the best player at his position left out once every lineup is filled. <b>Baseline</b>: ${LAV.baseline.text}, ${LA_BASE_SCORING_TEXT}. The deepest green is the biggest gain over it, the deepest red the biggest drop. A bigger lineup makes each player matter less, so a deep league can sit below the baseline across the board. Kickers, defenses and IDP aren't included.`;
+  return `<b>WAR</b> is the wins a player added over a replacement, the best player at his position left out once every lineup is filled. <b>Baseline</b>: ${LAV.baseline.text}, ${LA_BASE_SCORING_TEXT}. The deepest green is the biggest gain over it, the deepest red the biggest drop. A bigger lineup makes each player matter less, so a deep league can sit below the baseline across the board. ${Object.keys(LAV.otherSlots).length ? 'Kicker, defense and IDP slots count toward how much a week swings, but those players aren\'t rated.' : 'Kickers, defenses and IDP aren\'t rated.'}`;
 }
 
 // ── Players ──
@@ -182,7 +189,7 @@ function laPop(pid) {
   for (let y = LAV.res.season - 1; y >= LA_FIRST_SEASON; y--) {
     if (LAV.career[y]) continue;
     const seq = LAV.seq;
-    laFetch(LAV.api, 'log', y).then(log => ({ res: laWar(log, LAV), base: laWar(log, LAV.baseline) }), () => ({ err: true }))
+    lavSeason(y).catch(() => ({ err: true }))
       .then(r => { if (seq !== LAV.seq) return; LAV.career[y] = r; lavPopDraw(); if (r.err) delete LAV.career[y]; });
   }
 }

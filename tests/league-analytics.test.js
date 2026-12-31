@@ -9,7 +9,7 @@ const pages = path.join(__dirname, '..', 'pages');
 const src = ['shared-core.js', 'shared-utils.js', 'league-analytics.js'].map(f => fs.readFileSync(path.join(pages, f), 'utf8')).join('\n');
 const ctx = { console, URLSearchParams, location: { hostname: 'helper.ffhistorian.com' }, window: { addEventListener() {} } };
 vm.createContext(ctx);
-const E = vm.runInContext(`${src}\n;({ laPhi, laSlots, laWar, laTiers, laDefense, laFill, LA_MATCH, laOppLook, laBaseline })`, ctx);
+const E = vm.runInContext(`${src}\n;({ laPhi, laSlots, laWar, laTiers, laDefense, laOtherSlots, laFill, LA_MATCH, laOppLook, laBaseline })`, ctx);
 const plain = v => JSON.parse(JSON.stringify(v));
 const worker = import('../worker/src/nfl-log.js');
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} vs ${b}`);
@@ -112,4 +112,23 @@ test('opponent colour: none with too few games, a shade by strength after that',
   assert.equal(E.laOppLook(PT, 'WR', 'F').style, '');      // exactly average
   assert.equal(E.laOppLook(PT, 'WR', 'Z1').style, '');     // one game
   assert.equal(E.laOppLook(PT, 'K', 'D').style, '');
+});
+
+test('K, D/ST and IDP slots widen the spread: WAR shrinks, points over replacement stay', async () => {
+  const { buildOther } = await worker;
+  const { log } = await logOf([[1, 'a', 'WR', 'A', 'B', 30], [1, 'b', 'WR', 'B', 'A', 20], [1, 'c', 'WR', 'C', 'D', 8]]);
+  const other = plain(buildOther(2026, { 1: [{ pos: 'K', s: { xpm: 14 } }, { pos: 'K', s: { xpm: 4 } }, { pos: 'K', s: { xpm: 1 } }] })).other;
+  const opts = { scoring: { ...PT, xpm: 1 }, rosterPositions: ['WR', 'K', 'BN'], teams: 2 };
+  const off = E.laWar(log, opts).players.a, on = E.laWar(log, { ...opts, otherSlots: E.laOtherSlots(opts.rosterPositions), other }).players.a;
+  assert.equal(on.porp, off.porp);
+  near(off.war, E.laPhi(5 / 5) - E.laPhi(-17 / 5)); near(on.war, E.laPhi(5 / 10) - E.laPhi(-17 / 10));   // K spread: sd(14, 4) = 5
+  assert.deepEqual(plain(E.laOtherSlots(['QB', 'FLEX', 'BN'])), {});
+  assert.equal(E.laWar(log, { ...opts, otherSlots: {}, other }).players.a.war, off.war);                 // devy: no slots, no change
+});
+
+test('worker: K, D/ST and IDP lines keep what a league scores', async () => {
+  const { otherRows } = await worker;
+  const row = (position, stats) => ({ player: { position }, stats: { gp: 1, ...stats } });
+  assert.deepEqual(otherRows([row('CB', { idp_tkl_solo: 3, idp_tkl_loss: 1, pts_idp: 9, def_snp: 60 }), row('DEF', { pts_allow_0: 1, pts_allow: 0, pts_std: 12, fan_pts_allow_qb: 9 }), row('QB', { pass_yd: 9 })]),
+    [{ pos: 'DB', s: { idp_tkl_solo: 3, idp_tkl_loss: 1 } }, { pos: 'DEF', s: { pts_allow_0: 1 } }]);
 });
