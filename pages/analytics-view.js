@@ -113,7 +113,8 @@ function lavFoot() {
 }
 
 // ── Players ──
-const LAV_COLS = [['name', 'Player', ''], ['war', 'WAR', 'Wins above replacement'], ['delta', 'vs baseline', 'His WAR here minus his WAR in the baseline league'],
+const LAV_COLS = [['name', 'Player', ''], ['war', 'WAR', 'Wins above replacement, season total'],
+  ['warg', 'WAR/G', 'WAR per game played. Sorting by it puts players with only a few games last'], ['delta', 'vs baseline', 'His WAR here minus his WAR in the baseline league'],
   ['porp', 'PORP', 'Points over replacement, all season'], ['g', 'G', 'Games played'], ['ppg', 'PPG', 'Points per game played, this league’s scoring'],
   ['usable', 'Usable', "Share of his games that beat that week's replacement"], ['strong', 'Strong', 'Share of his games at or above an average starter in the slots he can fill']];
 function lavPlayersHtml() {
@@ -126,15 +127,17 @@ function lavPlayersHtml() {
 function lavRows() {
   const k = lavKey('war');
   const range = lavPlayerRange();
-  const val = { name: p => p.name, war: p => p[k], delta: p => p[k] - lavBase(p), porp: p => p[lavKey('porp')], g: p => p.g, ppg: p => p.ppg, usable: p => p.usable, strong: p => p.strong };
+  // One big game would top a per-game list: under a quarter of the weeks sorts last.
+  const few = p => LAV.sort === 'warg' && p.g < LAV.res.weeks.length / 4;
+  const val = { name: p => p.name, war: p => p[k], warg: p => p[k] / p.g, delta: p => p[k] - lavBase(p), porp: p => p[lavKey('porp')], g: p => p.g, ppg: p => p.ppg, usable: p => p.usable, strong: p => p.strong };
   const q = normName(LAV.q), f = val[LAV.sort];
   const list = Object.values(LAV.res.players).filter(p => (LAV.pos === 'ALL' || p.pos === LAV.pos) && (!q || normName(p.name).includes(q)))
-    .sort((a, b) => (LAV.sort === 'name' ? f(a).localeCompare(f(b)) : f(a) - f(b)) * LAV.dir || b[k] - a[k]);
+    .sort((a, b) => few(a) - few(b) || (LAV.sort === 'name' ? f(a).localeCompare(f(b)) : f(a) - f(b)) * LAV.dir || b[k] - a[k]);
   document.getElementById('la-head').innerHTML = `<tr><th>#</th>${LAV_COLS.map(([c, l, t]) => `<th class="la-sort${c === 'name' ? ' la-l' : ''}" title="${esc(t)}" onclick="lavSort('${c}')">${l}${LAV.sort === c ? (LAV.dir < 0 ? ' ▾' : ' ▴') : ''}</th>`).join('')}</tr>`;
   document.getElementById('la-rows').innerHTML = list.slice(0, LAV.limit).map((p, i) => `<tr class="la-row${LAV.myPids?.has(p.pid) ? ' la-mine' : ''}" onclick="laPop(${jsArg(p.pid)})">
       <td>${i + 1}</td><td class="la-l">${lavChip(p.pos)} <button class="la-name">${esc(p.name)}</button> <span class="az-sg-meta">${esc(p.team || '')} · ${p.pos}${p[lavKey('rank')]}</span></td>
-      <td><b>${lavNum(p[k])}</b></td>${lavDeltaTd(p[k] - lavBase(p), range)}<td>${lavNum(p[lavKey('porp')], 1)}</td><td>${p.g}</td><td>${lavNum(p.ppg, 1)}</td>
-      <td>${lavPct(p.usable)}</td><td>${lavPct(p.strong)}</td></tr>`).join('') || `<tr><td colspan="9">No player matches.</td></tr>`;
+      <td><b>${lavNum(p[k])}</b></td><td>${lavNum(p[k] / p.g, 3)}</td>${lavDeltaTd(p[k] - lavBase(p), range)}<td>${lavNum(p[lavKey('porp')], 1)}</td><td>${p.g}</td><td>${lavNum(p.ppg, 1)}</td>
+      <td>${lavPct(p.usable)}</td><td>${lavPct(p.strong)}</td></tr>`).join('') || `<tr><td colspan="10">No player matches.</td></tr>`;
   document.getElementById('la-morebtn').innerHTML = list.length > LAV.limit ? `<button class="lm-pill" onclick="LAV.limit+=100;lavRows()">Show more (${list.length - LAV.limit} left)</button>` : '';
 }
 function lavSort(c) {
@@ -210,9 +213,9 @@ function lavPopDraw() {
   const { pid, season } = LAV.pop, k = lavKey('war'), range = lavPlayerRange(), rows = [];
   for (let y = LAV.res.season; y >= LA_FIRST_SEASON; y--) {
     const c = LAV.career[y], p = c?.res?.players[pid], b = c?.base?.players[pid];
-    rows.push(!p ? `<tr><td class="la-l"><b>${y}</b></td><td colspan="8" class="la-l az-sg-meta">${!c ? 'Loading…' : c.err ? 'Could not be loaded. Reopen to try again.' : 'Did not play'}</td></tr>`
+    rows.push(!p ? `<tr><td class="la-l"><b>${y}</b></td><td colspan="9" class="la-l az-sg-meta">${!c ? 'Loading…' : c.err ? 'Could not be loaded. Reopen to try again.' : 'Did not play'}</td></tr>`
       : `<tr class="la-row${y === season ? ' la-cur' : ''}" onclick="laPopSeason(${y})"><td class="la-l"><button class="la-name"><b>${y}</b></button> <span class="az-sg-meta">${esc(p.team || '')}</span></td>
-        <td><b>${lavNum(p[k])}</b></td>${lavDeltaTd(p[k] - (b?.[k] ?? 0), range)}<td>${p.pos}${p[lavKey('rank')]}</td><td>${lavNum(p[lavKey('porp')], 1)}</td><td>${p.g}</td><td>${lavNum(p.ppg, 1)}</td><td>${lavPct(p.usable)}</td><td>${lavPct(p.strong)}</td></tr>`);
+        <td><b>${lavNum(p[k])}</b></td><td>${lavNum(p[k] / p.g, 3)}</td>${lavDeltaTd(p[k] - (b?.[k] ?? 0), range)}<td>${p.pos}${p[lavKey('rank')]}</td><td>${lavNum(p[lavKey('porp')], 1)}</td><td>${p.g}</td><td>${lavNum(p.ppg, 1)}</td><td>${lavPct(p.usable)}</td><td>${lavPct(p.strong)}</td></tr>`);
   }
   const cur = LAV.career[season].res, me = cur.players[pid];
   const top = Math.max(...me.weeks.map(w => w.pts), 20), by = Object.fromEntries(me.weeks.map(w => [w.w, w]));
@@ -222,7 +225,7 @@ function lavPopDraw() {
     const h = v => Math.max(0, v / top * 100).toFixed(1);
     return `<div class="la-wk" title="${esc(`Week ${w} vs ${x.opp}: ${x.pts.toFixed(1)} points, replacement ${x.rep.toFixed(1)}`)}"><em><i class="${x.pts > x.rep ? 'ok' : 'bad'}" style="height:${h(x.pts)}%"></i><u style="bottom:${h(x.rep)}%"></u></em><span>${w}</span></div>`;
   }).join('');
-  box.innerHTML = `<div class="az-sg-scroll"><table class="az-sg la-t"><thead><tr><th class="la-l">Season</th><th>WAR</th><th>vs baseline</th><th>Rank</th><th>PORP</th><th>G</th><th>PPG</th><th>Usable</th><th>Strong</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
+  box.innerHTML = `<div class="az-sg-scroll"><table class="az-sg la-t"><thead><tr><th class="la-l">Season</th><th>WAR</th><th title="WAR per game played">WAR/G</th><th>vs baseline</th><th>Rank</th><th>PORP</th><th>G</th><th>PPG</th><th>Usable</th><th>Strong</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
     <div class="la-wk-hd">${season} week by week <span class="az-sg-meta">line = replacement that week</span></div><div class="la-wks">${bars}</div>
     <p class="az-sg-note">Past seasons use this league's current scoring and lineup. Weeks 1–${LA_LAST_WEEK} only.</p>`;
 }
