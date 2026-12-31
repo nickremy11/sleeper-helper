@@ -623,11 +623,12 @@ async function loadMatchups() {
 
   try {
     // Players must load before matchups so ESPN name lookup can resolve Sleeper IDs
+    const gamesP = fetch(`${API}/espn/games?week=${week}&season=${S.season}`).then(r => r.ok ? r.json() : []);
     const [players, nflGames, proj, stats] = await Promise.all([
       fetch(`${API}/players`).then(r => r.json()),
-      fetch(`${API}/espn/games?week=${week}&season=${S.season}`).then(r => r.ok ? r.json() : []),
+      gamesP,
       fetch(`${API}/sleeper/projections/nfl/regular/${S.season}/${week}`).then(r => r.ok ? r.json() : null).catch(() => null),
-      rfmFetchStats(week),
+      rfmFetchStats(week, gamesP),
     ]);
     if (seq !== S.loadSeq) return;   // the week changed while this ran
     S.playerMap = players || {};
@@ -667,10 +668,11 @@ async function refreshScores() {
   rfmBarDraw();
   try {
     S.espnSkips = [];
+    const gamesP = fetch(`${API}/espn/games?week=${week}&season=${S.season}`).then(r => r.ok ? r.json() : null).catch(() => null);
     const [games, results, stats] = await Promise.all([
-      fetch(`${API}/espn/games?week=${week}&season=${S.season}`).then(r => r.ok ? r.json() : null).catch(() => null),
+      gamesP,
       fetchMatchupsFor(rfmContending(), week, true).then(x => x.results),
-      rfmFetchStats(week, true),
+      rfmFetchStats(week, gamesP, true),
     ]);
     if (seq !== S.loadSeq) return;   // a week change started while this ran
     if (games?.length) S.nflGames = games;
@@ -766,9 +768,14 @@ const RFM_SCORING = { ...MNM_KDEF_DEFAULT,
 const RFM_IDP_SCORING = { idp_tkl_solo: 1, idp_tkl_ast: 0.5, idp_tkl_loss: 1, idp_sack: 2, idp_int: 3,
   idp_pass_def: 1, idp_ff: 2, idp_fum_rec: 2, idp_def_td: 6, idp_safe: 2, idp_blk_kick: 2 };
 
-const rfmFetchStats = (week, fresh) =>
-  fetch(`${API}/sleeper/stats/nfl/regular/${S.season}/${week}`, fresh ? { cache: 'no-cache' } : {})
+// The week's stats, only once one of its games has kicked off: before that there's
+// nothing to score. `games` = the schedule, or the promise of it.
+async function rfmFetchStats(week, games, fresh) {
+  const list = (await games) || S.nflGames || [];
+  if (!list.some(g => mnmRemainingFrac(g) < 1)) return null;
+  return fetch(`${API}/sleeper/stats/nfl/regular/${S.season}/${week}`, fresh ? { cache: 'no-cache' } : {})
     .then(r => r.ok ? r.json() : null).catch(() => null);
+}
 
 // → {val, now, state}: his projection before kickoff, where he's heading while his game
 // is on (points now + projection for what's left), his score once it's over.
