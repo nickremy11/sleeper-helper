@@ -256,6 +256,11 @@ details.leagues-details[open] > summary .leagues-toggle { transform: rotate(90de
 .rfm-adj-note { font-style: italic; flex: 1 1 320px; }
 
 /* ── PLAYERS SECTION ── */
+.rfm-sort { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; padding: 10px 12px;
+  font-family: var(--font-body), serif; font-size: 0.82rem; color: var(--card-muted); border-bottom: 1px solid rgba(var(--tint),0.07); }
+.rfm-sort .rfm-adj-note { flex-basis: 220px; }
+.player-pts { flex-shrink: 0; font-family: var(--font-body), serif; font-size: 0.9rem; font-weight: 600; color: var(--card-text); text-align: right; font-variant-numeric: tabular-nums; }
+.player-pts em { display: inline-block; min-width: 3.9em; margin-left: 2px; text-align: left; font-size: 0.74rem; font-weight: 400; color: var(--card-muted); }
 details.players-outer > summary {
   display: flex; align-items: center; gap: 12px;
   cursor: pointer; list-style: none;
@@ -320,6 +325,7 @@ details.pos-group[open] > summary .pos-group-toggle { transform: rotate(90deg); 
   .game-time { flex-basis: 100%; }
   .game-col { padding: 10px 12px; }
   .player-detail { margin: 0 6px 10px; padding: 10px 12px; }
+  .player-pts em { min-width: 2.4em; }
 }
 
 </style>
@@ -444,6 +450,7 @@ const S = {
   nflGames:        [],
   matchupResults:  [],
   mnmProj:         null, // Sleeper week projections {pid: line}; null = couldn't be read
+  stats:           null, // Sleeper week stats {pid: line} so far; null = couldn't be read
   hiddenZero:      0,    // players left off the lists because nobody projects them to score
   espnSkips:       [], // [{name, reason}] — ESPN leagues that dropped out of a load
   processedGames:  null, // cached after loadMatchups
@@ -616,15 +623,17 @@ async function loadMatchups() {
 
   try {
     // Players must load before matchups so ESPN name lookup can resolve Sleeper IDs
-    const [players, nflGames, proj] = await Promise.all([
+    const [players, nflGames, proj, stats] = await Promise.all([
       fetch(`${API}/players`).then(r => r.json()),
       fetch(`${API}/espn/games?week=${week}&season=${S.season}`).then(r => r.ok ? r.json() : []),
       fetch(`${API}/sleeper/projections/nfl/regular/${S.season}/${week}`).then(r => r.ok ? r.json() : null).catch(() => null),
+      rfmFetchStats(week),
     ]);
     if (seq !== S.loadSeq) return;   // the week changed while this ran
     S.playerMap = players || {};
     S.nflGames  = nflGames || [];
     S.mnmProj   = proj && Object.keys(proj).length ? proj : null;
+    S.stats     = stats;
 
     // Contending leagues only — every section here is about them. (Every league's
     // matchup, rebuilders included, is the Scoreboard's job: /scoreboard.)
@@ -658,12 +667,14 @@ async function refreshScores() {
   rfmBarDraw();
   try {
     S.espnSkips = [];
-    const [games, results] = await Promise.all([
+    const [games, results, stats] = await Promise.all([
       fetch(`${API}/espn/games?week=${week}&season=${S.season}`).then(r => r.ok ? r.json() : null).catch(() => null),
       fetchMatchupsFor(rfmContending(), week, true).then(x => x.results),
+      rfmFetchStats(week, true),
     ]);
     if (seq !== S.loadSeq) return;   // a week change started while this ran
     if (games?.length) S.nflGames = games;
+    if (stats) S.stats = stats;
     // A whole-page outage shouldn't wipe what's on screen; keep the last good read.
     if (!results.length && S.matchupResults.length) return;
     S.matchupResults = results;
@@ -743,6 +754,62 @@ function rfmInPlay(m, pid, ctx) {
   if (m?.players_points?.[pid]) return true;
   const proj = m?.line?.find(l => l.pid === pid)?.proj ?? ctx.sleeperPts(pid);
   return proj >= 0.05;
+}
+
+// ── Projection / score, in one default scoring ────────────────────────────────
+// A player here is in many leagues at once, so his number can't be any one league's:
+// full PPR, Sleeper's default K and D/ST, and a plain IDP set. Display and sort only;
+// root scores and the league rows in his detail keep each league's own scoring.
+const RFM_SCORING = { ...MNM_KDEF_DEFAULT,
+  pass_yd: 0.04, pass_td: 4, pass_int: -1, pass_2pt: 2, rush_yd: 0.1, rush_td: 6, rush_2pt: 2,
+  rec: 1, rec_yd: 0.1, rec_td: 6, rec_2pt: 2, fum_lost: -2, fum_rec_td: 6, st_td: 6 };
+const RFM_IDP_SCORING = { idp_tkl_solo: 1, idp_tkl_ast: 0.5, idp_tkl_loss: 1, idp_sack: 2, idp_int: 3,
+  idp_pass_def: 1, idp_ff: 2, idp_fum_rec: 2, idp_def_td: 6, idp_safe: 2, idp_blk_kick: 2 };
+
+const rfmFetchStats = (week, fresh) =>
+  fetch(`${API}/sleeper/stats/nfl/regular/${S.season}/${week}`, fresh ? { cache: 'no-cache' } : {})
+    .then(r => r.ok ? r.json() : null).catch(() => null);
+
+// → {val, now, state}: his projection before kickoff, where he's heading while his game
+// is on (points now + projection for what's left), his score once it's over.
+// null = the feed that number needs didn't load.
+function rfmPoints(p, game) {
+  const pos = (p.player.position || '').toUpperCase();
+  const sc = pos !== 'DEF' && DEF_POSITIONS.has(pos) ? RFM_IDP_SCORING : RFM_SCORING;
+  const f = mnmRemainingFrac(game);
+  const state = f >= 1 ? 'pre' : f <= 0 ? 'post' : 'live';
+  if ((state !== 'post' && !S.mnmProj) || (state !== 'pre' && !S.stats)) return null;
+  const line = state === 'pre' ? null : S.stats[p.pid];
+  const now  = line ? mnmScore(mnmDerive(line, pos), sc) : 0;
+  const proj = S.mnmProj?.[p.pid] ? mnmScore(S.mnmProj[p.pid], sc) : 0;
+  const val  = lmLine({ pid: p.pid, pts: now, proj, pos, f, out: lmIsOut(p.player.injury_status) }).expFinal;
+  return { val, now, state };
+}
+
+function rfmPointsHtml(x) {
+  if (!x) return '<span class="player-pts" title="Couldn\'t load his projection or score">–</span>';
+  const [label, tip] = x.state === 'pre' ? ['proj', 'Projected, full PPR']
+    : x.state === 'post' ? ['final', 'Scored, full PPR']
+    : [`${x.now.toFixed(1)} now`, 'Projected final (points now + the rest of his game), full PPR'];
+  return `<span class="player-pts" title="${tip}">${x.val.toFixed(1)} <em>${label}</em></span>`;
+}
+
+const RFM_SORTS = [['root', 'Root score'], ['pts', 'Projection / score']];
+function rfmSort() {
+  try { return localStorage.getItem('rfm_player_sort') === 'pts' ? 'pts' : 'root'; } catch { return S.playerSort || 'root'; }
+}
+function rfmSetSort(key) {
+  S.playerSort = key;
+  try { localStorage.setItem('rfm_player_sort', key); } catch {}
+  rfmKeepOpen(renderPlayersSection);
+}
+// The chosen number first, the other one breaking ties; no number sinks.
+function rfmPlayerOrder(key) {
+  const root = p => p.rootScore ?? -1, pts = p => p.pts?.val ?? -Infinity;
+  const desc = (x, y) => (x === y ? 0 : y > x ? 1 : -1);
+  return key === 'pts'
+    ? (a, b) => desc(pts(a), pts(b)) || desc(root(a), root(b))
+    : (a, b) => desc(root(a), root(b)) || desc(pts(a), pts(b));
 }
 
 // ── Process Games ─────────────────────────────────────────────────────────────
@@ -1058,7 +1125,7 @@ function renderPlayersSection() {
   const allPlayers = [];
   for (const gd of (S.processedGames || [])) {
     for (const p of Object.values(gd.players)) {
-      allPlayers.push({ ...p, gameKey: gd.key });
+      allPlayers.push({ ...p, gameKey: gd.key, pts: rfmPoints(p, gd.game) });
     }
   }
 
@@ -1077,11 +1144,16 @@ function renderPlayersSection() {
     { id: 'def', label: 'DEF', test: pos => DEF_POSITIONS.has(pos) },
   ];
 
+  const sort = rfmSort();
+  const sortBar = `<div class="rfm-sort"><span class="rfm-adj-lbl">Sort</span>
+    ${RFM_SORTS.map(([k, l]) => `<button class="mrg-pill${sort === k ? ' on' : ''}" aria-pressed="${sort === k}" onclick="rfmSetSort('${k}')">${l}</button>`).join('')}
+    <span class="rfm-adj-note">Points are full PPR, not any one league's scoring.</span></div>`;
+
   let totalShown = 0;
   const html = buckets.map(bucket => {
     const players = allPlayers
       .filter(p => bucket.test((p.player.position || '').toUpperCase()))
-      .sort((a, b) => (b.rootScore ?? -1) - (a.rootScore ?? -1));
+      .sort(rfmPlayerOrder(sort));
 
     if (!players.length) return '';
     totalShown += players.length;
@@ -1095,6 +1167,7 @@ function renderPlayersSection() {
              onclick="togglePlayerSectionDetail('${p.pid}', '${p.gameKey}')">
           <span class="player-pos">${pos || '—'}</span>
           <span class="player-name">${esc(p.player.full_name || p.player.last_name || p.pid)}<span class="player-count">${esc(teamStr)}</span></span>
+          ${rfmPointsHtml(p.pts)}
           ${rootChipHtml(p.rootScore, 'root-chip')}
         </div>
         <div id="ps-detail-${p.pid}"></div>
@@ -1115,7 +1188,7 @@ function renderPlayersSection() {
     `;
   }).join('');
 
-  container.innerHTML = html || '<div class="game-col-empty" style="padding:14px 16px">No players in tracked positions.</div>';
+  container.innerHTML = html ? sortBar + html : '<div class="game-col-empty" style="padding:14px 16px">No players in tracked positions.</div>';
   if (infoEl) infoEl.textContent = `${totalShown} player${totalShown !== 1 ? 's' : ''}${hidden ? ` · ${hidden}` : ''}`;
 }
 
