@@ -1404,7 +1404,9 @@ function luGameLabel(pid) {
 function luGameBits(pid, fix) {
   const opp = luOppLabel(pid, fix);
   const gl  = luGameLabel(pid);
-  return (opp ? `<span class="diff-opp" title="This week's opponent">${esc(opp)}</span>` : '')
+  // Coloured by how that defence does against his position in this league's scoring.
+  const look = laOppLook(fix?.scoringSettings, luNormPos(S.players[pid]?.position), opp);
+  return (opp ? `<span class="diff-opp" style="${look.style}" title="${esc(look.title)}">${esc(opp)}</span>` : '')
        + (gl ? `<span class="diff-gtime${gl.live ? ' live' : ''}${gl.done ? ' done' : ''}" title="${gl.live ? 'In progress' : gl.done ? 'Game over' : 'Kickoff'}">${esc(gl.txt)}</span>` : '');
 }
 
@@ -3211,7 +3213,7 @@ async function luEnsureLineupData(force = false) {
   // Season-to-date PPG for the rows. Started here and awaited at the end so the
   // ~1MB pull overlaps the per-league fan-out rather than delaying it — and it's
   // memoised per session, so the cache path below pays nothing for it.
-  const statsP = ppgLoadStats();
+  const statsP = Promise.all([ppgLoadStats(), getNflState().then(s => laLoadMatchups('/api', s.season)).catch(() => {})]);
 
   if (!force && luCacheFresh()) {
     LU.lineups = LU._cache.lineups;

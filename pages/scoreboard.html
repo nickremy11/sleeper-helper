@@ -349,6 +349,7 @@
 <script src="/shared-core.js?v=20261209"></script>
 <script src="/shared-utils.js?v=20261222"></script>
 <script src="/league-engine.js?v=20261228"></script>
+<script src="/league-analytics.js?v=20261230"></script>
 <script src="/miracle.js?v=20261117"></script>
 <script src="/matchup-tracker.js?v=20261228d"></script>
 <script src="/league-matchups.js?v=20261230"></script>
@@ -527,6 +528,7 @@ async function loadMatchups() {
       fetch(`${API}/players`).then(r => r.json()),
       fetch(`${API}/espn/games?week=${week}&season=${S.season}`).then(r => r.ok ? r.json() : []),
       fetch(`${API}/sleeper/projections/nfl/regular/${S.season}/${week}`).then(r => r.ok ? r.json() : null).catch(() => null),
+      laLoadMatchups(API, S.season),   // opponent colours; never fails the load
     ]);
     if (seq !== S.loadSeq) return;
     S.playerMap = players || {};
@@ -843,7 +845,7 @@ function lmBuild() {
       && lmOptimalSide(r.oppMatchup, r, fracs, LM.unavail[lg.league_id])) || lmSide(r.oppMatchup, r, fracs);
     // Nobody's set a lineup yet (schedule posted, week not started).
     if (!my.proj && !opp.proj && !my.now && !opp.now) { noOpp++; continue; }
-    const row = { lg, my, opp, medal: r.medal || null, po: r.po || null, poUnread: !!r.poUnread, myId: r.myTeamId ?? r.myMatchup.roster_id, oppId: r.oppTeamId ?? r.oppMatchup.roster_id, ...lmEvaluate(my, opp), medianP: null };
+    const row = { lg, my, opp, scoring: r.scoring || lg.scoring_settings, medal: r.medal || null, po: r.po || null, poUnread: !!r.poUnread, myId: r.myTeamId ?? r.myMatchup.roster_id, oppId: r.oppTeamId ?? r.oppMatchup.roster_id, ...lmEvaluate(my, opp), medianP: null };
     // Only Sleeper exposes a median game; ESPN's settings have no such flag.
     // No median game in the playoffs: from playoff_week_start on, it's H2H only.
     const poStart = +lg.settings?.playoff_week_start || 0;
@@ -1097,7 +1099,10 @@ function lmDetailHtml(r, opponent) {
     if (!l) return `<td${right ? ' class="lm-lu-r"' : ''}><div class="lm-lu-name" style="font-style:italic;color:var(--brown-light)">empty</div></td>`;
     const g = lmGameShort(l.team);
     const inj = lmInjTag(l.inj);
-    const team = [l.team, g.opp].filter(Boolean).join(' ');
+    // The opponent is coloured by how it does against his position in this league's scoring.
+    const look = laOppLook(r.scoring, l.pos, g.opp);
+    const opp = g.opp && `<span style="${look.style}" title="${esc(look.title)}">${esc(g.opp)}</span>`;
+    const team = [esc(l.team || ''), opp].filter(Boolean).join(' ');
     const sub = [l.pos, team, g.live ? `<b>${esc(g.txt)}</b>` : esc(g.txt)].filter(Boolean).join(' · ');
     const cls = ['lm-lu-player', right ? 'lm-lu-r' : '', g.live ? 'lm-lu-live' : g.done ? 'lm-lu-done' : 'lm-lu-soon',
       x.bench ? 'lm-lu-bench' : '', l.out ? 'lm-lu-out' : '', l.swapIn ? 'lm-lu-swap' : ''].filter(Boolean).join(' ');

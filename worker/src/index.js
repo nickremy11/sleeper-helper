@@ -21,6 +21,7 @@
  *   GET  /api/aggregate-adp       → JuiceBoxOne consensus ADP CSV, offense only (KV-cached 12h)
  *   GET  /api/fantasypros/ros     → FantasyPros consensus rest-of-season ranks (?scoring=half|ppr|std, KV-cached 6h)
  *   GET  /api/devy                → a devy league's Google Sheet, every tab as CSV (?league=&prev=, allowlisted, KV-cached 10m) — devy.js
+ *   GET  /api/nfl/log, /api/nfl/defense → weekly NFL stat lines, per player / per defence (?season=, KV) — nfl-log.js
  *   GET  /api/espn/scoreboard     → NFL week schedule: team → kickoff ISO (KV-cached 5m)
  *   GET  /api/espn/games          → NFL week games with pairings [{home,away,kickoff}] (KV-cached 5m)
  *   GET  /api/espn/settings       → get ESPN league IDs + credential status (auth required)
@@ -81,6 +82,7 @@ import { handleMfl, isMflSleeperPath, handleMflViaSleeper } from './mfl.js';
 import { handleYahoo, isYahooSleeperPath } from './yahoo.js';
 import { rebuildPlayerIds, rebuildYahooIds, PIDX_KEY } from './player-ids.js';
 import { parseRankLines } from './ranks-image.js';
+import { handleNflLog, rebuildNflLog } from './nfl-log.js';
 import { getCors, CORS, cacheFor, jsonBody, kvCachedJson } from './http.js';
 
 const SLEEPER_BASE  = 'https://api.sleeper.app/v1';
@@ -126,6 +128,9 @@ export default {
       .catch(e => console.error('[player ids] failed:', e.message)));
     ctx.waitUntil(rebuildYahooIds(env).then(s => console.log('[yahoo ids]', JSON.stringify(s)))
       .catch(e => console.error('[yahoo ids] failed:', e.message)));
+    // This season's weekly stat lines (WAR, points allowed) — see nfl-log.js.
+    ctx.waitUntil(rebuildNflLog(env).then(s => console.log('[nfl log]', JSON.stringify(s)))
+      .catch(e => console.error('[nfl log] failed:', e.message)));
   },
 
   async fetch(request, env, ctx) {
@@ -194,6 +199,10 @@ export default {
 
     if (url.pathname === '/api/devy' && request.method === 'GET') {
       return handleDevy(env, url);
+    }
+
+    if (url.pathname.startsWith('/api/nfl/') && request.method === 'GET') {
+      return handleNflLog(env, url);
     }
 
     if (url.pathname === '/api/espn/scoreboard' && request.method === 'GET') {
