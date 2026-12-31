@@ -493,8 +493,8 @@
   <script src="/shared-utils.js?v=20261222"></script>
   <script src="/league-engine.js?v=20261228"></script>
   <script src="/league-scenarios.js?v=20261209b"></script>
-  <script src="/league-analytics.js?v=20261231"></script>
-  <script src="/analytics-view.js?v=20261231a"></script>
+  <script src="/league-analytics.js?v=20261231b"></script>
+  <script src="/analytics-view.js?v=20261231b"></script>
   <script src="/shared-auth.js?v=20261212"></script>
   <script>
   'use strict';
@@ -1290,7 +1290,7 @@
       allRosters,
       lgName, season: nflSeason, formatFlags, numTeams,
       numStartersPerTeam, is2TE, nextSeason,
-      // Devy: K and IDP slots hold college placeholders, so they add no weekly swing.
+      // Devy: IDP slots hold college placeholders, so they add no weekly swing.
       crCtx: { players, byName, fcMap, rosterPositions: rp, otherPositions: devy ? [] : rp, scoring: scoringSettings, season: nflSeason },
     };
   }
@@ -1566,8 +1566,7 @@
       teams, lgName, season: nflSeason, formatFlags: [], numTeams,
       // Prefer the real lineup slot counts; fall back to the guessed generic
       // shape only if settings parsing came back empty for some reason.
-      crCtx: { players, byName, fcMap, rosterPositions: espnRosterPositions.length ? espnRosterPositions : crEspnLineup, scoring: espnScoring,
-        otherPositions: espnSlotList(espnRes?.settings?.rosterSettings?.lineupSlotCounts), otherScoring: { ...LA_KDEF_SCORING, ...espnScoring }, season: nflSeason },
+      crCtx: { players, byName, fcMap, rosterPositions: espnRosterPositions.length ? espnRosterPositions : crEspnLineup, scoring: espnScoring, season: nflSeason },
     };
   }
 
@@ -2256,7 +2255,7 @@
     _azAnOpen = true;
     document.getElementById('az-an-btn').textContent = '← Teams';
     const mine = (window._azTeams || []).find(t => String(t.rosterId) === String(window._azMyRosterId));
-    laOpen({ otherSlots: laOtherSlots(ctx.otherPositions || ctx.rosterPositions), otherScoring: ctx.otherScoring || ctx.scoring || {},
+    laOpen({ otherSlots: laOtherSlots(ctx.otherPositions || ctx.rosterPositions), otherScoring: ctx.scoring || {},
       mount: 'content', api: API, scoring: ctx.scoring || {}, rosterPositions: ctx.rosterPositions || [],
       teams: (window._azMeta || {}).numTeams || (window._azTeams || []).length, season: Number(ctx.season),
       myPids: new Set((mine?.playerList || []).map(p => String(p.pid))) });

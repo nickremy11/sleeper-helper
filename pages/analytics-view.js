@@ -25,12 +25,14 @@ function lavDeltaTd(v, range) {
 const LAV_FLOOR = 0.1;     // WAR
 const lavPlayerRange = () => laRange(Object.values(LAV.res.players).map(p => p[lavKey('war')] - lavBase(p)), LAV_FLOOR);
 
-// One season priced in this league and in the baseline. K, D/ST and IDP lines are
-// a separate file, read only when the league starts them.
+// One season priced in this league and in the baseline. IDP lines are a separate
+// file, read only when the league starts them; the baseline then gets the same IDP
+// slots, so the comparison is about offence.
 async function lavSeason(y) {
   const [log, other] = await Promise.all([laFetch(LAV.api, 'log', y),
     Object.keys(LAV.otherSlots).length ? laFetch(LAV.api, 'other', y) : null]);
-  return { log, res: laWar(log, { ...LAV, other }), base: laWar(log, LAV.baseline) };
+  const idp = { otherSlots: LAV.otherSlots, otherScoring: LAV.otherScoring, other };
+  return { log, res: laWar(log, { ...LAV, ...idp }), base: laWar(log, { ...LAV.baseline, ...idp }) };
 }
 
 // opts: {otherSlots, otherScoring, mount, api, scoring, rosterPositions, teams, season, myPids}
@@ -106,10 +108,10 @@ function lavValueHtml() {
       <span class="az-sg-meta">about ${Math.round(res.pos[p].started)} start each week across the league · replacement scores ${lavNum(rep, 1)}</span></div>
       <div class="az-sg-scroll"><table class="az-sg la-t"><thead><tr><th class="la-l">Tier</th><th>Players</th><th></th><th>Avg WAR</th><th title="Same players, average WAR here minus average WAR in the baseline league">vs baseline</th><th>PPG</th><th title="Share of games he beat that week's replacement">Usable</th><th class="la-l">Who</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
   }).join('');
-  return cards + `<p class="az-sg-note la-foot">Tiers come from the natural gaps between players in this league, so their number and size change from league to league. ${lavFoot()}</p>`;
+  return cards + `<p class="az-sg-note la-foot">Tiers come from the natural gaps between players in this league, so their number and size change from league to league. Players with under a quarter of the season's games are left out of them. ${lavFoot()}</p>`;
 }
 function lavFoot() {
-  return `<b>WAR</b> is the wins a player added over a replacement, the best player at his position left out once every lineup is filled. <b>Baseline</b>: ${LAV.baseline.text}, ${LA_BASE_SCORING_TEXT}. The deepest green is the biggest gain over it, the deepest red the biggest drop. A bigger lineup makes each player matter less, so a deep league can sit below the baseline across the board. ${Object.keys(LAV.otherSlots).length ? 'Kicker, defense and IDP slots count toward how much a week swings, but those players aren\'t rated.' : 'Kickers, defenses and IDP aren\'t rated.'}`;
+  return `<b>WAR</b> is the wins a player added over a replacement, the best player at his position left out once every lineup is filled. <b>Baseline</b>: ${LAV.baseline.text}, ${LA_BASE_SCORING_TEXT}. The deepest green is the biggest gain over it, the deepest red the biggest drop. A bigger lineup makes each player matter less, so a deep league can sit below the baseline across the board. ${Object.keys(LAV.otherSlots).length ? 'IDP slots count toward how much a week swings, here and in the baseline, but IDP players aren\'t rated. Kickers and defenses are left out.' : 'Kickers and defenses are left out.'}`;
 }
 
 // ── Players ──
@@ -128,7 +130,7 @@ function lavRows() {
   const k = lavKey('war');
   const range = lavPlayerRange();
   // One big game would top a per-game list: under a quarter of the weeks sorts last.
-  const few = p => LAV.sort === 'warg' && p.g < LAV.res.weeks.length / 4;
+  const few = p => LAV.sort === 'warg' && !laRegular(p, LAV.res);
   const val = { name: p => p.name, war: p => p[k], warg: p => p[k] / p.g, delta: p => p[k] - lavBase(p), porp: p => p[lavKey('porp')], g: p => p.g, ppg: p => p.ppg, usable: p => p.usable, strong: p => p.strong };
   const q = normName(LAV.q), f = val[LAV.sort];
   const list = Object.values(LAV.res.players).filter(p => (LAV.pos === 'ALL' || p.pos === LAV.pos) && (!q || normName(p.name).includes(q)))

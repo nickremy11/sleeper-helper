@@ -8,12 +8,11 @@
 //   3. A slot's average and spread cover everyone who filled it, whatever their
 //      position. A player is measured against the slots he can fill, weighted by
 //      how many the league has.
-//   4. spread = Σ slots × that slot's standard deviation, over EVERY starting slot:
-//      K, D/ST and IDP make a matchup swing too, so they make each point worth less
+//   4. spread = Σ slots × that slot's standard deviation, IDP slots
+//      included. K and D/ST are left out on purpose (the user's call)
 //      WAR += Φ((pts − avg) / spread) − Φ((replacement − avg) / spread)
 // This reproduces Dynasty Daddy's WAR to about 0.01 in three offence-only leagues
-// and to 0.05-0.08 in two with K + D/ST, where its K and D/ST points don't match
-// the ones Sleeper awards (ours do). Dec 2026.
+// and runs about 10% above it in leagues with K + D/ST, which it counts. Dec 2026.
 
 const LA_POS = ['QB', 'RB', 'WR', 'TE'];
 const LA_LAST_WEEK = 17;          // fantasy seasons end here; week 18 is rest week
@@ -65,22 +64,15 @@ function laSlots(rosterPositions) {
   for (const p of [...LA_POS, ...FLEX_ORDER.filter(f => f !== 'IDP_FLEX')]) if (n[p]) out[p] = n[p];
   return out;
 }
-// The rest of a lineup, which only widens the spread. {slot: count}.
+// IDP slots, which only widen the spread. {slot: count}. No K or D/ST.
 function laOtherSlots(rosterPositions) {
   const out = {};
-  for (const p of ['K', 'DEF', 'DL', 'LB', 'DB', 'IDP_FLEX']) {
+  for (const p of ['DL', 'LB', 'DB', 'IDP_FLEX']) {
     const n = (rosterPositions || []).filter(x => x === p).length;
     if (n) out[p] = n;
   }
   return out;
 }
-// ESPN's settings parser reads offence only, so its K and D/ST use the usual
-// scoring (the same values as miracle.js's MNM_KDEF_DEFAULT, not loaded here).
-const LA_KDEF_SCORING = {
-  fgm_0_19: 3, fgm_20_29: 3, fgm_30_39: 3, fgm_40_49: 4, fgm_50p: 5, xpm: 1, fgmiss: -1, xpmiss: -1,
-  sack: 1, int: 2, fum_rec: 2, def_td: 6, safe: 2, blk_kick: 2, ff: 1, def_st_td: 6,
-  pts_allow_0: 10, pts_allow_1_6: 7, pts_allow_7_13: 4, pts_allow_14_20: 1, pts_allow_28_34: -1, pts_allow_35p: -4,
-};
 // {week: spread added by those slots}, filled like every other slot.
 function laOtherSpread(file, slots, scoring, teams) {
   const by = {}, out = {};
@@ -119,7 +111,7 @@ function laFill(sorted, slots, teams) {
 // Every player's season in one league: {players: {pid: …}, pos: {QB: …}, weeks}.
 // `war`/`porp` are week by week; `warS`/`porpS` use season averages against the
 // season's first player left out, as if he were there every week.
-// `other` (the K / D/ST / IDP file) is needed when `otherSlots` has any.
+// `other` (the IDP lines) is needed when `otherSlots` has any.
 function laWar(log, { scoring, rosterPositions, teams, otherSlots = {}, otherScoring = scoring, other = null }) {
   const slots = laSlots(rosterPositions), weeks = log.weeks.filter(w => w <= LA_LAST_WEEK);
   const byWeek = {}, players = {};
@@ -197,9 +189,13 @@ function laTiers(vals, { fit = 0.93, max = 6 } = {}) {
   }
 }
 
+// Enough games to be ranked with the regulars: a quarter of the weeks. Without it a
+// one-game player near 0 WAR outranks a weekly starter who runs slightly below it.
+const laRegular = (p, res) => p.g >= res.weeks.length / 4;
+
 // One position's tiers among the players the league starts in a week.
 function laPosTiers(res, pos, key = 'war') {
-  const list = Object.values(res.players).filter(p => p.pos === pos).sort((a, b) => b[key] - a[key]).slice(0, Math.round(res.pos[pos].started));
+  const list = Object.values(res.players).filter(p => p.pos === pos && laRegular(p, res)).sort((a, b) => b[key] - a[key]).slice(0, Math.round(res.pos[pos].started));
   return laTiers(list.map(p => p[key])).map(([a, b]) => list.slice(a, b));
 }
 
