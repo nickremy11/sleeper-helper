@@ -50,6 +50,7 @@ test('week 18 never counts', async () => {
 test('baseline: 1QB leagues get their own, anything that can start two QBs gets superflex', () => {
   const b = (...p) => E.laBaseline([...p, 'RB', 'WR', 'BN']).label;
   assert.equal(b('QB', 'FLEX'), '1QB'); assert.equal(b('QB', 'SUPER_FLEX'), 'superflex');
+  assert.equal(E.laBaseline(['QB']).scoring.bonus_rec_te, undefined); assert.equal(E.laBaseline(['SUPER_FLEX']).scoring.bonus_rec_te, 0.5);
   assert.equal(b('SUPER_FLEX'), 'superflex'); assert.equal(b('QB', 'QB'), 'superflex');
 });
 

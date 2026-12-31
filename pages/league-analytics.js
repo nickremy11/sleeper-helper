@@ -20,18 +20,19 @@ const LA_FIRST_SEASON = 2023;
 const LA_MIN_GAMES = 4;           // games before a defence gets a colour
 
 // The yardsticks a league is compared with (the user's definitions): one for
-// leagues that can start two QBs, one for 1QB leagues. Same teams and scoring.
+// leagues that can start two QBs, one for 1QB leagues. Same teams and
+// scoring, except that only superflex has a TE premium.
 const LA_BASE_SCORING = { pass_yd: 0.04, pass_td: 6, pass_int: -3, rush_yd: 0.1, rush_td: 6, rec: 1, rec_yd: 0.1, rec_td: 6,
-  bonus_rec_te: 0.5, fum_lost: -2, pass_2pt: 2, rush_2pt: 2, rec_2pt: 2 };
+  fum_lost: -2, pass_2pt: 2, rush_2pt: 2, rec_2pt: 2 };
 const LA_BASELINES = {
-  sf: { label: 'superflex', teams: 12, scoring: LA_BASE_SCORING,
+  sf: { label: 'superflex', teams: 12, scoring: { ...LA_BASE_SCORING, bonus_rec_te: 0.5 },
     rosterPositions: ['QB', 'RB', 'RB', 'WR', 'WR', 'WR', 'TE', 'FLEX', 'FLEX', 'SUPER_FLEX'],
-    text: '12 teams, superflex, 10 starters (1 QB, 2 RB, 3 WR, 1 TE, 2 FLEX, 1 SF)' },
+    text: '12 teams, superflex, 10 starters (1 QB, 2 RB, 3 WR, 1 TE, 2 FLEX, 1 SF), full PPR + 0.5 TE premium' },
   oneQb: { label: '1QB', teams: 12, scoring: LA_BASE_SCORING,
     rosterPositions: ['QB', 'RB', 'RB', 'WR', 'WR', 'TE', 'FLEX'],
-    text: '12 teams, 1QB, 7 starters (1 QB, 2 RB, 2 WR, 1 TE, 1 FLEX)' },
+    text: '12 teams, 1QB, 7 starters (1 QB, 2 RB, 2 WR, 1 TE, 1 FLEX), full PPR, no TE premium' },
 };
-const LA_BASE_SCORING_TEXT = 'full PPR + 0.5 TE premium, 6-point passing TDs, −3 interceptions';
+const LA_BASE_SCORING_TEXT = '6-point passing TDs, −3 interceptions';
 function laBaseline(rosterPositions) {
   const n = p => (rosterPositions || []).filter(x => x === p).length;
   return n('SUPER_FLEX') || n('QB') > 1 ? LA_BASELINES.sf : LA_BASELINES.oneQb;
