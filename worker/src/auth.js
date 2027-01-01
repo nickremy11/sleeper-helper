@@ -240,6 +240,13 @@ async function deleteUserAccount(userId, env) {
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM users WHERE id = ?').bind(userId),
   ]);
+  // Going Once auctions keep running for everyone else. Apart from the batch above,
+  // so these tables can never stop an account from being deleted.
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM auction_members WHERE user_id = ?').bind(userId),
+    env.DB.prepare('DELETE FROM auction_invites WHERE email = ?').bind(user.email.toLowerCase()),
+    env.DB.prepare('UPDATE auctions SET owner_user_id = NULL WHERE owner_user_id = ?').bind(userId),
+  ]).catch(e => console.warn('[delete account] auctions:', e.message));
   return user.email;
 }
 

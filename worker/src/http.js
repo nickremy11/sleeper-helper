@@ -9,6 +9,7 @@ const ALLOWED_ORIGINS = new Set([
   'https://playoff.ffhistorian.com',
   'https://commishcorner.ffhistorian.com',
   'https://drstats.ffhistorian.com',
+  'https://goingoncegoingtwice.ffhistorian.com',
 ]);
 
 export function getCors(request) {

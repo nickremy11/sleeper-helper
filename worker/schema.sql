@@ -458,3 +458,39 @@ CREATE TABLE IF NOT EXISTS playoff_pool_members (
   PRIMARY KEY (room_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_playoff_members_user ON playoff_pool_members(user_id);
+
+-- ── Going Once, Going Twice (going-once/) ─────────────────────────────────────
+-- The auction index. The auctions themselves are Durable Objects in the going-once
+-- Worker; these only answer "which auctions are mine?". Also in going-once/schema.sql.
+CREATE TABLE IF NOT EXISTS auctions (
+  id               TEXT PRIMARY KEY,
+  name             TEXT NOT NULL,
+  owner_user_id    TEXT,
+  sleeper_league_id TEXT,
+  season           TEXT,
+  status           TEXT NOT NULL,          -- setup | live | done
+  created_at       INTEGER NOT NULL,
+  ended_at         INTEGER,
+  deleted_at       INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_auctions_owner ON auctions(owner_user_id);
+
+-- Accounts on a team. The auction's own copy decides who can bid; this is the index.
+CREATE TABLE IF NOT EXISTS auction_members (
+  auction_id TEXT NOT NULL,
+  user_id    TEXT NOT NULL,
+  team_id    INTEGER NOT NULL,
+  joined_at  INTEGER NOT NULL,
+  PRIMARY KEY (auction_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_auction_members_user ON auction_members(user_id);
+
+-- Addresses the commissioner gave a team; the account with that address joins it
+-- the first time it opens the auction. Nothing is ever mailed from here.
+CREATE TABLE IF NOT EXISTS auction_invites (
+  auction_id TEXT NOT NULL,
+  email      TEXT NOT NULL,                -- lower case
+  team_id    INTEGER NOT NULL,
+  PRIMARY KEY (auction_id, email)
+);
+CREATE INDEX IF NOT EXISTS idx_auction_invites_email ON auction_invites(email);

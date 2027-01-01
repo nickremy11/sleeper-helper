@@ -31,6 +31,7 @@ const STATE_TTL   = 600; // seconds a sign-in attempt may take
 const ALLOWED_NEXT_HOSTS = new Set([
   'ffhistorian.com', 'helper.ffhistorian.com', 'myranks.ffhistorian.com',
   'recordbook.ffhistorian.com', 'playoff.ffhistorian.com', 'projections.ffhistorian.com',
+  'goingoncegoingtwice.ffhistorian.com',
 ]);
 
 export function oauthProviders(env) {
