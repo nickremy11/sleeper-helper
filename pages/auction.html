@@ -459,10 +459,12 @@
   <script src="/shared-core.js?v=20261209"></script>
   <script src="/shared-utils.js?v=20261222"></script>
   <script src="/shared-auth.js?v=20261212"></script>
+  <script src="/auction-go.js?v=20270101"></script>
   <script>
   'use strict';
 
   const API = SH_API;
+  const GO_SITE = 'https://goingoncegoingtwice.ffhistorian.com';   // slow auctions: see auction-go.js
 
   // Named scoring preset (projections.ffhistorian.com) whose calc_ppg backs the
   // "My PPG" column below — tied to this league's scoring, not auto-detected.
@@ -474,7 +476,7 @@
   const A = {
     leagueId: null,      // ESPN numeric league ID, Sleeper league ID, or null
     leagueName: '',
-    source: null,        // 'espn' | 'sleeper' | null (manual/CSV)
+    source: null,        // 'espn' | 'sleeper' | 'go' | null (manual/CSV)
     budget: 200,
     rosterSpots: 16,
     lineupReqs: null,     // {QB,RB,WR,TE,FLEX,K,DST} starter counts — null until Start Tracking; drives "Needs"
@@ -493,6 +495,9 @@
     _sleeperUsername: undefined, // undefined = fetch not yet run; null = no username on profile; string = looked up
     _sleeperFetchState: null,    // null | 'no-user' | 'error' | 'ok' — why sleeperLeagues came back empty, for the setup UI
     _sleeperPlayers: null, // Map<sleeperPlayerId, {name, pos, team}> — lazy-loaded, for pick resolution
+    goAuctions: [],      // [{id, name, status}] this account's Going Once auctions
+    goCsv: null,         // every row of the spreadsheet: who is in the auction can change
+    goPool: null, goRev: null, goStatus: null, goNote: null, _goRaw: null,
     _modalPlayer: null,  // index into A.players
     _nameMap: null,      // Map<normalizedName, idx> for ESPN/Sleeper name matching
     _espnValNote: null,  // status string for the one-shot ESPN $ / NFL team auto-fill
@@ -507,6 +512,7 @@
     // ESPN numeric league ID; ESPN/manual keep their original (pre-Sleeper) format
     // so existing saved drafts keep resolving.
     if (A.source === 'sleeper') return 'auction_sleeper_' + A.leagueId;
+    if (A.source === 'go') return 'auction_go_' + A.leagueId;
     return 'auction_' + (A.leagueId || 'manual');
   }
 
@@ -514,7 +520,7 @@
     const snap = {
       leagueId: A.leagueId, leagueName: A.leagueName, source: A.source, sleeperDraftId: A.sleeperDraftId,
       budget: A.budget, rosterSpots: A.rosterSpots, lineupReqs: A.lineupReqs,
-      teams: A.teams, players: A.players,
+      teams: A.teams, players: A.players, goCsv: A.goCsv,
     };
     try {
       const key = saveKey();
@@ -542,10 +548,13 @@
     if (totalBase <= 0) return 1;
     // Total dollars still in the pool across all teams (full remaining budgets)
     // The $1/spot reserve only constrains per-player bids, not total available money
-    const totalRemaining = A.teams.reduce((s, t) => s + Math.max(0, A.budget - t.spent), 0);
+    const totalRemaining = A.teams.reduce((s, t) => s + (A.source === 'go' ? goSpendable(t) : Math.max(0, A.budget - t.spent)), 0);
     if (totalRemaining <= 0) return 1;
     return totalRemaining / totalBase;
   }
+
+  // Each team can have its own budget in a Going Once auction.
+  const teamBudget = t => t.budget ?? A.budget;
 
   // Max a team can bid on one player: remaining budget minus $1 for every other unfilled spot
   function maxBid(team) {
@@ -562,9 +571,9 @@
   // ─── Stats ────────────────────────────────────────────────────────────────────
 
   function calcStats() {
-    const totalBudget = A.teams.length * A.budget;
+    const totalBudget = A.teams.reduce((s, t) => s + teamBudget(t), 0);
     const spent = A.teams.reduce((s, t) => s + t.spent, 0);
-    const remaining = A.teams.reduce((s, t) => s + (A.budget - t.spent), 0);
+    const remaining = A.teams.reduce((s, t) => s + (teamBudget(t) - t.spent), 0);
     const infl = calcInflation();
     return { totalBudget, spent, remaining, infl };
   }
@@ -844,6 +853,7 @@
       const pos = normPos(p.pos) || p.pos;
       if (filled[pos] !== undefined) filled[pos]++;
     });
+    for (const [pos, n] of Object.entries(team.have || {})) { const k = normPos(pos); if (filled[k] !== undefined) filled[k] += n; }   // already rostered
     for (const pos of ['QB','RB','WR','TE','K','DST']) {
       const need = (req[pos] || 0) - (filled[pos] || 0);
       if (need > 0) needs.push(`${need} ${pos}`);
@@ -852,7 +862,7 @@
   }
 
   function budgetPct(team) {
-    return Math.max(0, Math.min(100, team.spent / A.budget * 100));
+    return Math.max(0, Math.min(100, team.spent / (teamBudget(team) || 1) * 100));
   }
 
   function budgetColor(pct) {
@@ -865,7 +875,7 @@
 
   function openModal(playerIdx) {
     const p = A.players[playerIdx];
-    if (!p || p.drafted) return;
+    if (!p || p.drafted || A.source === 'go') return;   // the auction records its own sales
     A._modalPlayer = playerIdx;
     document.getElementById('modal-player-name').textContent = p.name;
     document.getElementById('modal-player-meta').textContent =
@@ -1025,6 +1035,13 @@
 
         ${sleeperFieldHtml}
 
+        ${A.goAuctions.length ? `
+        <div class="auc-field">
+          <label class="auc-label">Going Once, Going Twice auction (optional — enables live sync)</label>
+          <select id="setup-go" class="auc-select" onchange="onGoSelect(this.value)"><option value="">— No slow auction —</option>${A.goAuctions.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select>
+          <div id="go-info" style="margin-top:8px;font-size:0.86rem;"></div>
+        </div>` : ''}
+
         <div class="auc-row2">
           <div class="auc-field">
             <label class="auc-label">Budget Per Team ($)</label>
@@ -1037,7 +1054,7 @@
         </div>
 
         <div class="auc-field">
-          <label class="auc-label">Starting Lineup <span style="font-family:var(--font-body),serif;text-transform:none;letter-spacing:normal;font-style:italic;color:var(--brown-light);">— drives each team's "Needs" hint; auto-filled when you pick an ESPN/Sleeper league above</span></label>
+          <label class="auc-label">Starting Lineup <span style="font-family:var(--font-body),serif;text-transform:none;letter-spacing:normal;font-style:italic;color:var(--brown-light);">— drives each team's "Needs" hint; auto-filled when you pick a league or auction above</span></label>
           <div style="display:flex;gap:10px;flex-wrap:wrap;">
             ${LINEUP_REQ_POS.map(pos => `
               <div style="display:flex;flex-direction:column;align-items:center;gap:5px;">
@@ -1089,11 +1106,12 @@
       source: d.source || (d.leagueId ? 'espn' : null),
       sleeperDraftId: d.sleeperDraftId || null,
       budget: d.budget, rosterSpots: d.rosterSpots, lineupReqs: d.lineupReqs || null,
-      teams: d.teams, players: d.players,
+      teams: d.teams, players: d.players, goCsv: d.goCsv || null,
     });
     buildNameMap();
     if (A.source === 'espn' && A.leagueId) startEspnPoll();
     else if (A.source === 'sleeper' && A.sleeperDraftId) await startSleeperPoll();
+    else if (A.source === 'go') await startGoPoll();
     fetchMyPpg();
     renderMain();
   }
@@ -1196,6 +1214,8 @@
 
   async function startDraft() {
     if (!window._pendingPlayers) return;
+    const goId = document.getElementById('setup-go')?.value;
+    if (goId) return startGo(goId);
 
     // Read ESPN team shorthands from the mapping section
     const espnShorthands = {}; // { espnTeamId: 'Nick' }
@@ -1438,7 +1458,8 @@
         </div>
         <div style="margin-left:auto;display:flex;align-items:center;gap:8px;">
           <span class="auc-poll-dot${A.pollTimer ? ' live' : ''}"></span>
-          <span class="auc-poll-status">${A.pollTimer ? 'Live · ' + (A.source === 'sleeper' ? 'Sleeper' : 'ESPN') : 'Manual mode'}</span>
+          <span class="auc-poll-status">${A.pollTimer ? 'Live · ' + (A.source === 'go' ? 'Going Once' : A.source === 'sleeper' ? 'Sleeper' : 'ESPN') : A.source === 'go' ? 'Going Once' : 'Manual mode'}</span>
+          ${A.source === 'go' && A.goNote ? `<span class="auc-poll-status">${esc(A.goNote)}</span>` : ''}
           ${A._espnValNote ? `<span class="auc-poll-status">${esc(A._espnValNote)}</span>` : ''}
           ${A._myPpgNote ? `<span class="auc-poll-status">${esc(A._myPpgNote)}</span>` : ''}
           <button class="auc-btn auc-btn-ghost" style="margin-top:0;padding:5px 14px;font-size:0.60rem;" onclick="goReset()">New Draft</button>
@@ -1539,7 +1560,8 @@
       const draftedTeam = p.drafted ? findTeamById(p.teamId) : null;
       const statusHtml = p.drafted
         ? `<span class="drafted-tag">${p.keeper ? '🔒 ' : ''}$${p.price} — ${esc(draftedTeam?.name || p.teamId || '?')}</span>
-           <button class="auc-undo-btn" onclick="undoDraft(${p._i}, event)" title="Undo">✕</button>`
+           ${A.source === 'go' ? '' : `<button class="auc-undo-btn" onclick="undoDraft(${p._i}, event)" title="Undo">✕</button>`}`
+        : p._up ? `<span style="color:var(--c-amber)">Up now · $${p._up.price} — ${esc(findTeamById(p._up.team)?.name || '?')}</span>`
         : '<span style="color:var(--green-light)">Available</span>';
 
       const tierCls = p.tier ? (p.tier % 2 === 1 ? 'tier-odd' : 'tier-even') : '';
@@ -1606,11 +1628,11 @@
   }
 
   function renderTeamsPanel() {
-    const addBtn = `<button class="auc-add-team-btn" onclick="addTeamPrompt()">+ Add Team</button>`;
+    const addBtn = A.source === 'go' ? '' : `<button class="auc-add-team-btn" onclick="addTeamPrompt()">+ Add Team</button>`;
 
     const cards = A.teams.map(t => {
       const spent = t.spent || 0;
-      const remaining = A.budget - spent;
+      const remaining = teamBudget(t) - spent;
       const pct = budgetPct(t);
       const color = budgetColor(pct);
       const needs = teamNeeds(t);
@@ -1626,7 +1648,7 @@
       return `
       <div class="auc-team-card">
         <div class="auc-team-name-row">
-          <div class="auc-team-name" title="Click to rename" style="cursor:pointer;" onclick="renameTeam(${jsArg(t.id)})">${esc(t.name)} <span style="font-size:0.7rem;color:var(--brown-light);font-family:var(--font-body),serif;">✎</span></div>
+          ${A.source === 'go' ? `<div class="auc-team-name">${esc(t.name)}</div>` : `<div class="auc-team-name" title="Click to rename" style="cursor:pointer;" onclick="renameTeam(${jsArg(t.id)})">${esc(t.name)} <span style="font-size:0.7rem;color:var(--brown-light);font-family:var(--font-body),serif;">✎</span></div>`}
           <div class="auc-team-budget">$${spent} / <span>$${remaining}</span> left</div>
         </div>
         <div class="auc-budget-bar">
@@ -1709,7 +1731,7 @@
     if (!confirm('Start a new draft? All current data will be cleared.')) return;
     clearSaved();
     if (A.pollTimer) { clearInterval(A.pollTimer); A.pollTimer = null; }
-    Object.assign(A, { leagueId: null, leagueName: '', source: null, sleeperDraftId: null, lineupReqs: null, teams: [], players: [], posFilter: 'ALL', teamFilter: '', sortBy: 'inflated', sortDir: -1, search: '', showDrafted: true, _modalPlayer: null, _nameMap: null, _espnValNote: null, _myPpgNote: null, _notePopoverOpen: null });
+    Object.assign(A, { goCsv: null, goPool: null, goRev: null, goStatus: null, goNote: null, _goRaw: null, leagueId: null, leagueName: '', source: null, sleeperDraftId: null, lineupReqs: null, teams: [], players: [], posFilter: 'ALL', teamFilter: '', sortBy: 'inflated', sortDir: -1, search: '', showDrafted: true, _modalPlayer: null, _nameMap: null, _espnValNote: null, _myPpgNote: null, _notePopoverOpen: null });
     init();
   }
 
@@ -1738,6 +1760,7 @@
 
   async function onLeagueSelect(leagueId) {
     // Mutual exclusivity: picking an ESPN league clears any Sleeper selection
+    if (leagueId) clearGoSelect();
     const sleeperSel = document.getElementById('setup-sleeper-league');
     if (sleeperSel) sleeperSel.value = '';
     const sleeperMapEl = document.getElementById('sleeper-team-mapping');
@@ -2035,6 +2058,7 @@
 
   async function onSleeperLeagueSelect(leagueId) {
     // Mutual exclusivity: picking a Sleeper league clears any ESPN selection
+    if (leagueId) clearGoSelect();
     const espnSel = document.getElementById('setup-league');
     if (espnSel) espnSel.value = '';
     const espnMapEl = document.getElementById('espn-team-mapping');
@@ -2179,6 +2203,86 @@
     pollSleeperDraft();
   }
 
+  // ─── Going Once, Going Twice ───────────────────────────────────────────────────
+  // Our own slow auctions. Read-only: sales, budgets and team names all come from there.
+
+  async function goGet(path) {
+    const r = await fetch(GO_SITE + path, { credentials: 'include' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || `The auction site answered ${r.status}.`);
+    return d;
+  }
+  async function fetchGoAuctions(wanted) {
+    if (SharedAuth.getUser()) try { A.goAuctions = (await goGet('/api/auctions')).auctions.map(a => ({ id: a.id, name: a.name })); } catch (_) {}
+    // A link from the auction itself works signed out too, when anyone may watch it.
+    if (wanted && !A.goAuctions.some(a => a.id === wanted)) try { const d = await goGet(`/api/a/${wanted}/tracker`); A.goAuctions.push({ id: d.id, name: d.name }); }
+    catch (e) { alert("Couldn't open that auction: " + e.message); }
+  }
+  // One budget and roster size for everyone doesn't apply: each team has its own.
+  function goLock(on) { const el = document.getElementById('setup-budget')?.closest('.auc-row2'); if (el) el.style.display = on ? 'none' : ''; }
+  function clearGoSelect() {
+    const sel = document.getElementById('setup-go'), info = document.getElementById('go-info');
+    if (sel) sel.value = ''; if (info) info.innerHTML = '';
+    goLock(false);
+  }
+  async function onGoSelect(id) {
+    const info = document.getElementById('go-info');
+    if (!id) return clearGoSelect();
+    const espn = document.getElementById('setup-league'), sl = document.getElementById('setup-sleeper-league');
+    if (espn) { espn.value = ''; onLeagueSelect(''); }
+    if (sl) { sl.value = ''; onSleeperLeagueSelect(''); }
+    goLock(true);
+    info.textContent = 'Loading…';
+    try {
+      const d = await goGet(`/api/a/${id}/tracker?pool=1`);
+      if (document.getElementById('setup-go')?.value !== id) return;
+      applyLineupReqsToInputs(lineupReqsFromSleeperPositions(d.positions));
+      info.textContent = `${d.teams.length} teams, ${d.pool.length} players in the auction. Teams, budgets, roster spots and sales come from there. Keeper columns in your CSV are ignored, and so are players who aren't in the auction.`;
+    } catch (e) { info.innerHTML = `<span style="color:var(--c-red)">${esc(e.message)}</span>`; }
+  }
+  async function startGo(id) {
+    const reqs = {};
+    document.querySelectorAll('.lineup-req-input').forEach(inp => { reqs[inp.dataset.pos] = parseInt(inp.value) || 0; });
+    Object.assign(A, { source: 'go', leagueId: id, leagueName: A.goAuctions.find(a => a.id === id)?.name || 'Auction', sleeperDraftId: null, lineupReqs: reqs, goCsv: window._pendingPlayers, goPool: null, goRev: null, _goRaw: null, players: [], teams: [] });
+    await startGoPoll();
+    if (!A.goPool) { alert("Couldn't read the auction: " + A.goNote); clearInterval(A.pollTimer); A.pollTimer = null; A.source = null; A.leagueId = null; return; }
+    fetchMyPpg();
+    renderMain();
+  }
+  async function pollGo() {
+    const id = A.leagueId;
+    if (A.source !== 'go' || (document.hidden && A.goPool)) return;
+    try {
+      let d = await goGet(`/api/a/${id}/tracker${A.goPool ? '' : '?pool=1'}`);
+      if (A.goPool && d.rev !== A.goRev) d = await goGet(`/api/a/${id}/tracker?pool=1`);
+      if (A.source !== 'go' || A.leagueId !== id) return;
+      if (d.pool) { A.goPool = d.pool; A.goRev = d.rev; const r = goRows(A.goCsv || [], d.pool, normName, A.players); A.players = r.rows; A.goLeft = r.left; }
+      const raw = JSON.stringify([d.rev, d.status, d.paused, d.teams, d.lots]), failed = A._goFailed;
+      A._goFailed = false;
+      if (raw === A._goRaw && !failed) return;
+      A._goRaw = raw; A.goStatus = d.status;
+      A.goNote = [d.status === 'setup' ? 'Not started yet' : d.status === 'done' ? 'Finished' : d.paused ? 'Paused' : '', A.goLeft ? `${A.goLeft} in your CSV aren't in this auction` : ''].filter(Boolean).join(' · ');
+      Object.assign(A, goApply(A.players, d, A.goPool));
+      buildNameMap(); persist(); goRedraw();
+      if (d.status === 'done') { clearInterval(A.pollTimer); A.pollTimer = null; goRedraw(); }
+    } catch (e) { A._goFailed = true; A.goNote = e.message === 'Failed to fetch' ? "can't reach the auction, so this may be out of date" : e.message; goRedraw(); }
+  }
+  // A sale can land while someone is typing in the search box or a tag box.
+  function goRedraw() {
+    if (!document.querySelector('.auc-stats-bar')) return;
+    const a = document.activeElement, sel = a?.classList.contains('auc-search') ? '.auc-search' : null;
+    if (a?.classList.contains('auc-note-input')) return;   // drawn by the next change
+    const at = sel && a.selectionStart;
+    renderMain();
+    if (sel) { const el = document.querySelector(sel); el.focus(); el.setSelectionRange(at, at); }
+  }
+  async function startGoPoll() {
+    if (A.pollTimer) clearInterval(A.pollTimer);
+    A.pollTimer = setInterval(pollGo, 30000);
+    await pollGo();
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && A.source === 'go' && A.pollTimer) pollGo(); });
+
   // ─── Init ─────────────────────────────────────────────────────────────────────
 
   async function init() {
@@ -2192,9 +2296,14 @@
     const savedKey = localStorage.getItem('auction_last_key');
     const resumeData = savedKey ? loadSaved(savedKey) : loadSaved('auction_manual');
 
-    // Fetch ESPN + Sleeper leagues if logged in
-    await Promise.all([fetchEspnSettings(), fetchSleeperLeagues()]);
+    // /auction?go={id} is the link inside an auction: pick up where you left off, or start.
+    const go = (new URLSearchParams(location.search).get('go') || '').match(/^[a-z0-9]{12}$/)?.[0], goSaved = go && loadSaved('auction_go_' + go);
+    if (goSaved?.goCsv) { window._resumeData = goSaved; return doResume(); }
 
+    // Fetch ESPN + Sleeper leagues if logged in
+    await Promise.all([fetchEspnSettings(), fetchSleeperLeagues(), fetchGoAuctions(go)]);
+
+    if (go && A.goAuctions.some(a => a.id === go)) { renderSetup(null); document.getElementById('setup-go').value = go; return onGoSelect(go); }
     renderSetup(resumeData && resumeData.players && resumeData.players.length ? resumeData : null);
   }
 
@@ -2216,6 +2325,7 @@
   window.onLeagueSelect = onLeagueSelect;
   window.exportEspnDollarCsv = exportEspnDollarCsv;
   window.onSleeperLeagueSelect = onSleeperLeagueSelect;
+  window.onGoSelect    = onGoSelect;
   window.goReset       = goReset;
   window.handleDrop    = handleDrop;
   window.handleFileInput = handleFileInput;
